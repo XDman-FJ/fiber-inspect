@@ -12,7 +12,7 @@
   <link rel="icon" href="./icon.png">
   <link rel="manifest" href="./manifest.json">
   <style>
-/* 巡檢相機 — 深色高對比工業風 v1.2 */
+/* 巡檢相機 — 深色高對比工業風 v1.3 */
 :root {
   --bg: #0b0f14;
   --panel: #151c25;
@@ -50,7 +50,7 @@ button { font-family: inherit; cursor: pointer; }
 #updateBar button { margin-left: 8px; padding: 4px 12px; border-radius: 6px; border: 0; font-weight: 700; }
 
 /* 相機 */
-#camWrap { position: relative; width: 100%; height: 52vh; background: #000; overflow: hidden; }
+#camWrap { position: relative; width: 100%; height: 56vh; background: #000; overflow: hidden; }
 #video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
 #video { object-fit: cover; }
 #camMsg { position: absolute; left: 10px; right: 10px; top: 40%; text-align: center;
@@ -177,6 +177,23 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
 #spindleGrid .rowlbl { color: var(--muted); font-size: 12px; align-self: center; text-align: center; }
 .tag.md { background: var(--blue); color: #000; }
 
+/* ===== v1.3 新增 ===== */
+#video { transform-origin: 50% 50%; }
+#camTools { gap: 5px; }
+#camTools .tool-btn { font-size: 13px; padding: 10px 2px; }
+#quickBar { position: absolute; left: 8px; right: 8px; bottom: 56px; display: flex; align-items: center; gap: 6px;
+  background: rgba(0,0,0,.8); border: 2px solid var(--ok); border-radius: 10px; padding: 6px 8px; }
+#quickText { flex: 1; font-size: 14px; font-weight: 700; color: var(--text); }
+#quickBar button { height: 36px; padding: 0 10px; border-radius: 8px; border: 0; font-weight: 800; font-size: 14px; }
+#btnQuickNG { background: var(--ng); color: #fff; } #btnQuickDel { background: var(--line); color: var(--text); }
+#liveInfo { bottom: 100px; }
+#condBar { gap: 4px; padding: 4px 8px; } .seg button, .chip { height: 36px; }
+#coreGrid button.sel { background: var(--amber); color: #000; border-color: var(--amber); }
+.act-btn.danger { background: var(--ng); color: #fff; }
+.chip.need { border-color: var(--ng); color: var(--ng); animation: blink 1s infinite; }
+@keyframes blink { 50% { opacity: .5; } }
+#confirmSheet h2 { font-size: 19px; line-height: 1.5; }
+
 </style>
   <title>巡檢相機</title>
 </head>
@@ -212,6 +229,13 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
       <span class="cond-lbl">錘位</span>
       <button id="btnSpindle" class="chip">未指定 ▾</button>
     </div>
+    <div class="cond-row" data-only="count" id="answerRow">
+      <span class="cond-lbl">答案</span>
+      <button id="btnCore" class="chip">芯數 ▾</button>
+      <div class="seg" data-cond="section">
+        <button data-v="圓形">⚪ 圓形</button><button data-v="三角">🔺 三角</button>
+      </div>
+    </div>
     <div class="cond-row">
       <span class="cond-lbl">光源</span>
       <div class="seg" data-cond="light">
@@ -227,11 +251,19 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
     <div id="guideMsg"></div>
     <div id="liveInfo"></div>
     <div id="camMsg" class="hidden"></div>
+    <div id="quickBar" class="hidden">
+      <span id="quickText"></span>
+      <button id="btnQuickNG">🔴 改NG</button>
+      <button id="btnQuickDel">🗑 刪除</button>
+    </div>
     <div id="camTools">
       <button id="btnTorch" class="tool-btn">🔦 補光</button>
-      <button id="btnAuto" class="tool-btn">🤖 自動拍</button>
-      <button id="btnCamRestart" class="tool-btn">🔄 鏡頭</button>
+      <button id="btnZoom" class="tool-btn">🔍 1x</button>
+      <button id="btnLens" class="tool-btn">🔭 鏡頭</button>
+      <button id="btnAuto" class="tool-btn">🤖 自動</button>
+      <button id="btnSysCam" class="tool-btn">📷 系統</button>
     </div>
+    <input id="sysCamInput" type="file" accept="image/*" capture="environment" class="hidden">
   </section>
 
   <div id="shootBar">
@@ -311,6 +343,18 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
     </div>
   </div>
 
+  <!-- ===== 芯數答案選擇 ===== -->
+  <div id="coreSheet" class="sheet hidden small">
+    <div class="sheet-body">
+      <h2>這台的芯數規格（答案）</h2>
+      <div class="btn-grid g4" id="coreGrid">
+        <button data-v="12">12</button><button data-v="24">24</button><button data-v="36">36</button><button data-v="48">48</button>
+        <button data-v="72">72</button><button data-v="96">96</button><button data-v="144">144</button>
+      </div>
+    </div>
+    <div class="sheet-actions"><button id="btnCoreClose" class="act-btn primary">完成</button></div>
+  </div>
+
   <!-- ===== 錘位選擇 ===== -->
   <div id="spindleSheet" class="sheet hidden small">
     <div class="sheet-body">
@@ -338,12 +382,13 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
       </label>
       <label>相機解析度
         <select id="setRes">
-          <option value="2160">4K（建議，亮點較清楚）</option>
+          <option value="2160">4K（建議，放大後仍清楚）</option>
           <option value="1080">1080p（較省電）</option>
         </select>
       </label>
+      <label class="chk"><input id="setQuick" type="checkbox"> ⚡ 快拍模式（按一下直接存檔，答案用上方預設；關閉則每張跳出標註畫面）</label>
       <label class="chk"><input id="setAuto" type="checkbox"> 🤖 自動拍照（畫面全部變綠持續 0.6 秒自動拍）</label>
-      <label class="chk"><input id="setFull" type="checkbox"> 同時保存全幅原圖（測試期建議開啟，供分析用）</label>
+      <label class="chk"><input id="setFull" type="checkbox"> 同時保存整個畫面圖（測試期建議開啟，供分析與學習用）</label>
       <div class="set-row">
         <button id="btnMotion" class="act-btn gray">📐 啟用水平儀</button>
         <span id="motionResult"></span>
@@ -378,6 +423,15 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
     </div>
   </div>
 
+  <!-- ===== App 內確認視窗（不用系統 confirm，避免 iOS 相機畫面凍結） ===== -->
+  <div id="confirmSheet" class="sheet hidden small">
+    <div class="sheet-body"><h2 id="confirmMsg"></h2></div>
+    <div class="sheet-actions">
+      <button id="btnConfirmCancel" class="act-btn gray">取消</button>
+      <button id="btnConfirmOk" class="act-btn primary">確定</button>
+    </div>
+  </div>
+
   <div id="toast" class="hidden"></div>
   <div id="busy" class="hidden"><div class="spinner"></div><div id="busyText">處理中…</div></div>
 
@@ -397,54 +451,43 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   <script>
 /* =====================================================================
  * 巡檢相機 PWA — 主程式
- * 版本：v1.2.0
- *   - 根數模式：即時亮點偵測、目標群標色、位置/距離/角度/清晰度提醒、
- *               手動或自動拍照、亮點數 → 推估芯數（含邊拍邊學校正）
- *   - 毛絲模式：高解析拍照＋人工標註
- *   - 拍攝條件：場景（有網格/無網格）、錘位、光源；水平儀角度記錄
+ * 版本：v1.3.0
+ *   - 全畫面搜尋亮點群，點一下選定目標錘（未點選＝最靠近中心的群）
+ *   - 倍率 1x/2x/3x（支援硬體變焦用硬體，否則 4K 數位裁切）、鏡頭切換、點擊對焦（Android 支援時）
+ *   - 快拍模式：答案預設好，按一下直接存檔；可立即改 NG／刪除
+ *   - 系統相機備案（可點對焦、閃光燈），拍完回 App 分析
+ *   - 偵測改用局部相對亮度（有網格可用）＋抑制擋板反光顆粒；自動學習暫停（由中心統一校正）
  * 注意：本檔會公開放在外部網址，嚴禁寫入任何公司名稱、IP、機台實際代號等資料。
  * ===================================================================== */
 'use strict';
 
-const APP_VERSION = 'v1.2.0';
+const APP_VERSION = 'v1.3.0';
 
 /* ---------- 預設比對基準（可由內網 /api/config 覆蓋） ---------- */
 const DEFAULT_CONFIG = {
-  version: 'default-v1.2',
+  version: 'default-v1.3',
   specs: [12, 24, 36, 48, 72, 96, 144],
-  roi: {
-    count: { widthRatio: 0.92, aspect: 2.0 },   // 根數模式：橫向長方形（亮點群為橫向橢圓）
-    fuzz:  { widthRatio: 0.80, aspect: 1.0 }    // 毛絲模式：正方形
-  },
   capture: {
-    burst: 5,
-    count: { outW: 1280, quality: 0.9 },
-    fuzz:  { outW: 1280, quality: 0.92 },
-    fullMax: 1920, fullQuality: 0.85
+    burst: 3,
+    cropMax: 1600, cropQuality: 0.92,     // 目標錘裁切（原始解析度，供計數與學習）
+    viewMax: 1920, viewQuality: 0.85,     // 整個畫面圖
+    fuzzMax: 1600, fuzzQuality: 0.92
   },
-  dots: {                       // 亮點偵測參數（在 procW 寬度的影像上運算）
-    procW: 640,
-    bgRadius: 8,                // 背景估計的方框半徑
-    meshPreBlur: 2,             // 有網格時先模糊，抹掉網線
-    minPeak: 190,               // 亮點最低亮度（RGB 最大值）
-    minContrast: 55,            // 亮點高於背景的最小差值
-    meshMinContrast: 70,
-    minArea: 2, maxArea: 260,
-    rodAspect: 4.0,             // 高寬比 > 此值且夠長 → 視為桿子/刻度，排除
-    blurAreaRatio: 2.6,         // 面積 > 中位數×此倍數 → 視為失焦（他排）亮點
-    clusterEps: 0.07,           // 分群距離（佔 ROI 寬比例）
-    minClusterDots: 5
+  dots: {
+    liveW: 640, capW: 1280,     // 即時 / 拍照分析寬度
+    win: 15,                    // 局部統計視窗半徑（以 1280 寬為基準，自動縮放）
+    zOpen: 2.6, cOpen: 30,      // 無網格：z 分數與最小亮度差
+    zMesh: 2.2, cMesh: 16,      // 有網格
+    meshBlur: 2,                // 有網格先模糊半徑（1280 基準）
+    minArea: 3, maxArea: 900,   // 1280 基準
+    rodAspect: 6,
+    clusterEps: 0.035,          // 分群距離（佔畫面寬）
+    minClusterDots: 6,
+    blurAreaRatio: 2.6
   },
-  guide: {
-    minDots: 8,                 // 目標群最少亮點數
-    minWidth: 0.25, maxWidth: 0.88,   // 目標群寬度佔框寬比例
-    centerTolX: 0.12, centerTolY: 0.15,
-    rollTol: 6,                 // 手機左右歪斜容許角度
-    overlapRatio: 0.30,         // 目標群中失焦亮點比例超過 → 重疊
-    autoHoldMs: 600
-  },
-  calib: { mesh: 1.0, open: 1.0 }, // 亮點數 × 係數 ≈ 根數（有標註資料後自動學習取代）
-  learnMin: 3                      // 同場景至少幾筆「清楚」標註才啟用學習
+  guide: { minDots: 8, smallWidth: 0.10, autoHoldMs: 700 },
+  calib: { mesh: 1.0, open: 1.0 },
+  learnEnabled: false, learnMin: 5
 };
 
 /* ---------- 小工具 ---------- */
@@ -472,15 +515,16 @@ const SCENE_TXT = { mesh: '有網格', open: '無網格' };
 const LIGHT_TXT = { torch: '補光燈', flashlight: '手電筒', ambient: '環境光' };
 
 /* ---------- 設定（localStorage） ---------- */
-const LS_SETTINGS = 'fi_settings', LS_CONFIG = 'fi_config', LS_LAST = 'fi_last_labels';
+const LS_SETTINGS = 'fi_settings', LS_CONFIG = 'fi_config';
 const SETTINGS_DEFAULT = {
   server: '', machine: '', operator: '', cameraId: '', res: '2160',
-  autoCapture: false, saveFull: true,
-  mode: 'count', scene: 'open', spindle: '', light: isIOS ? 'flashlight' : 'torch'
+  autoCapture: false, saveFull: true, quick: true, zoom: 1,
+  mode: 'count', scene: 'open', spindle: '', light: 'torch', core: '', section: '圓形'
 };
 function loadSettings() {
-  try { return Object.assign({}, SETTINGS_DEFAULT, JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}')); }
-  catch { return { ...SETTINGS_DEFAULT }; }
+  let s; try { s = Object.assign({}, SETTINGS_DEFAULT, JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}')); } catch { s = { ...SETTINGS_DEFAULT }; }
+  if (!s._v13) { s.light = 'torch'; s.quick = true; s._v13 = 1; } // v1.3 升級：iPhone 補光燈可用，預設改回補光燈
+  return s;
 }
 function saveSettings() { localStorage.setItem(LS_SETTINGS, JSON.stringify(settings)); }
 function deepMerge(base, over) {
@@ -492,11 +536,14 @@ function deepMerge(base, over) {
   return out;
 }
 function loadConfig() {
-  try { const c = JSON.parse(localStorage.getItem(LS_CONFIG) || 'null'); return c ? deepMerge(DEFAULT_CONFIG, c) : DEFAULT_CONFIG; }
-  catch { return DEFAULT_CONFIG; }
+  try {
+    const c = JSON.parse(localStorage.getItem(LS_CONFIG) || 'null');
+    return c && c.dots && c.dots.liveW ? deepMerge(DEFAULT_CONFIG, c) : DEFAULT_CONFIG; // 舊版基準格式不相容時用預設
+  } catch { return DEFAULT_CONFIG; }
 }
 let settings = loadSettings();
 let CFG = loadConfig();
+
 
 /* =====================================================================
  * IndexedDB：records（中繼資料）與 images（裁切圖＋全幅圖）
@@ -549,10 +596,10 @@ const DB = {
 let recordsCache = [];
 
 /* =====================================================================
- * 相機
+ * 相機：鏡頭、補光、倍率、點擊對焦
  * ===================================================================== */
 const Cam = {
-  stream: null, track: null, torchOn: false, torchSupported: false,
+  stream: null, track: null, caps: {}, torchOn: false, torchSupported: false, hwZoom: false, label: '',
   async start() {
     this.stop();
     const v = $('video');
@@ -569,41 +616,78 @@ const Cam = {
       return false;
     }
     this.track = this.stream.getVideoTracks()[0];
+    this.label = this.track.label || '';
     v.srcObject = this.stream;
     try { await v.play(); } catch {}
     hideCamMsg();
-    const caps = this.track.getCapabilities ? this.track.getCapabilities() : {};
-    this.torchSupported = !!caps.torch;
+    this.caps = this.track.getCapabilities ? this.track.getCapabilities() : {};
+    this.torchSupported = !!this.caps.torch;
+    this.hwZoom = !!(this.caps.zoom && this.caps.zoom.max > 1.5);
     this.torchOn = false; $('btnTorch').classList.remove('on');
-    if (caps.focusMode && caps.focusMode.includes('continuous')) {
+    if (this.caps.focusMode && this.caps.focusMode.includes('continuous')) {
       try { await this.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
     }
+    await this.applyZoom();
+    if (settings.light === 'torch' && this.torchSupported) await this.setTorch(true); // 選「補光燈」時自動開
     fillCameraList();
     return true;
   },
   stop() { if (this.stream) this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; this.track = null; },
+  async setTorch(on) {
+    try { await this.track.applyConstraints({ advanced: [{ torch: on }] }); this.torchOn = on; $('btnTorch').classList.toggle('on', on); return true; }
+    catch { return false; }
+  },
   async toggleTorch() {
     if (!this.track) return;
-    const want = !this.torchOn;
-    try {
-      if (!this.torchSupported) throw new Error('unsupported');
-      await this.track.applyConstraints({ advanced: [{ torch: want }] });
-      this.torchOn = want; $('btnTorch').classList.toggle('on', want);
-    } catch {
-      toast(isIOS ? 'iPhone 網頁無法控制閃光燈，請用手電筒從手機旁「固定方向」補光' : '此鏡頭不支援補光燈，請到設定切換其他後置鏡頭', true, 4000);
+    if (!this.torchSupported || !(await this.setTorch(!this.torchOn))) toast('此鏡頭不支援補光燈，請按「🔭 鏡頭」切換到主鏡頭', true, 4000);
+  },
+  async applyZoom() {
+    const z = settings.zoom || 1, v = $('video');
+    if (this.hwZoom) {
+      const zz = Math.min(this.caps.zoom.max, Math.max(this.caps.zoom.min || 1, z));
+      try { await this.track.applyConstraints({ advanced: [{ zoom: zz }] }); v.style.transform = ''; this.digitalZoom = 1; return; } catch {}
     }
+    this.digitalZoom = z; v.style.transform = z > 1 ? `scale(${z})` : '';
+  },
+  async focusAt(nx, ny) { // Android Chrome：點擊對焦（不支援時靜默略過）
+    if (!this.track) return false;
+    const fm = this.caps.focusMode || [];
+    if (!this.caps.pointsOfInterest && !fm.includes('single-shot')) return false;
+    try {
+      await this.track.applyConstraints({ advanced: [{ pointsOfInterest: [{ x: nx, y: ny }], focusMode: fm.includes('single-shot') ? 'single-shot' : (fm[0] || 'continuous') }] });
+      setTimeout(() => { if (fm.includes('continuous')) this.track && this.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}); }, 2500);
+      return true;
+    } catch { return false; }
   }
 };
 function showCamMsg(html) { const m = $('camMsg'); m.innerHTML = html; m.classList.remove('hidden'); }
 function hideCamMsg() { $('camMsg').classList.add('hidden'); }
+let cameraList = [];
 async function fillCameraList() {
   try {
-    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    cameraList = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
     const sel = $('setCamera');
     sel.innerHTML = '<option value="">自動（後置主鏡頭）</option>' +
-      devs.map((d, i) => `<option value="${d.deviceId}">${d.label || '鏡頭 ' + (i + 1)}</option>`).join('');
+      cameraList.map((d, i) => `<option value="${d.deviceId}">${d.label || '鏡頭 ' + (i + 1)}</option>`).join('');
     sel.value = settings.cameraId || '';
   } catch {}
+}
+function lensName(label) {
+  const l = (label || '').toLowerCase();
+  if (/telephoto|望遠/.test(l)) return '望遠';
+  if (/ultra ?wide|超廣角/.test(l)) return '超廣角';
+  if (/front|前/.test(l)) return '前鏡頭';
+  return label ? '主鏡頭' : '自動';
+}
+async function nextLens() {
+  await fillCameraList();
+  const backs = cameraList.filter((d) => !/front|前/i.test(d.label || ''));
+  const list = backs.length ? backs : cameraList;
+  if (list.length < 2) return toast('此手機只偵測到一個鏡頭（請先允許相機權限）');
+  const idx = list.findIndex((d) => d.deviceId === (Cam.track && Cam.track.getSettings().deviceId));
+  const nx = list[(idx + 1) % list.length];
+  settings.cameraId = nx.deviceId; saveSettings();
+  await Cam.start(); toast(`🔭 ${lensName(nx.label)}：${nx.label || ''}`, false, 3000); renderCond();
 }
 
 /* ---------- 螢幕常亮 ---------- */
@@ -611,352 +695,404 @@ async function keepAwake() {
   try { if ('wakeLock' in navigator && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch {}
 }
 
-/* ---------- 水平儀（重力感測） ---------- */
+/* ---------- 水平儀（重力感測，只記錄不提醒） ---------- */
 const Tilt = { roll: null, pitch: null, enabled: false };
 function onMotion(e) {
   const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
   const ay = Math.abs(g.y) || 0.0001;
-  Tilt.roll = Math.atan2(g.x, ay) * 180 / Math.PI;      // 左右歪斜（螢幕平面內）
-  Tilt.pitch = Math.atan2(g.z, ay) * 180 / Math.PI;     // 前後仰俯
-  Tilt.enabled = true;
+  Tilt.roll = Math.atan2(g.x, ay) * 180 / Math.PI; Tilt.pitch = Math.atan2(g.z, ay) * 180 / Math.PI; Tilt.enabled = true;
 }
 async function enableMotion(silent = false) {
   try {
     if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-      const r = await DeviceMotionEvent.requestPermission();
-      if (r !== 'granted') throw new Error('未允許');
+      if ((await DeviceMotionEvent.requestPermission()) !== 'granted') throw new Error('未允許');
     }
-    window.addEventListener('devicemotion', onMotion);
-    localStorage.setItem('fi_motion', '1');
+    window.addEventListener('devicemotion', onMotion); localStorage.setItem('fi_motion', '1');
     if (!silent) $('motionResult').innerHTML = '<span style="color:var(--ok)">✅ 已啟用</span>';
-  } catch (e) {
-    if (!silent) $('motionResult').innerHTML = `<span style="color:var(--ng)">❌ ${e.message || '無法啟用'}</span>`;
-  }
+  } catch (e) { if (!silent) $('motionResult').innerHTML = `<span style="color:var(--ng)">❌ ${e.message || '無法啟用'}</span>`; }
 }
 
 /* =====================================================================
- * ROI（依模式不同：根數＝橫向長方形、毛絲＝正方形）
+ * 畫面 ↔ 影片座標（object-fit: cover ＋ 數位放大）
  * ===================================================================== */
-function roiOnScreen() {
-  const el = $('camWrap'); const W = el.clientWidth, H = el.clientHeight;
-  const R = CFG.roi[settings.mode];
-  let w = W * R.widthRatio, h = w / R.aspect;
-  if (h > H * 0.8) { h = H * 0.8; w = h * R.aspect; }
-  return { x: (W - w) / 2, y: (H - h) / 2, w, h, W, H };
-}
-function roiOnVideo() {
-  const v = $('video'); const vw = v.videoWidth, vh = v.videoHeight;
-  const { x, y, w, h, W, H } = roiOnScreen();
-  const s = Math.max(W / vw, H / vh);
-  const ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
-  return { sx: (x - ox) / s, sy: (y - oy) / s, sw: w / s, sh: h / s };
+function viewMap() {
+  const el = $('camWrap'), v = $('video');
+  const W = el.clientWidth, H = el.clientHeight, vw = v.videoWidth, vh = v.videoHeight;
+  const z = Cam.digitalZoom || 1;
+  const s = Math.max(W / vw, H / vh) * z;
+  const ox = W / 2 - vw * s / 2, oy = H / 2 - vh * s / 2;
+  // 畫面可見範圍對應的影片區域
+  const sx = Math.max(0, -ox / s), sy = Math.max(0, -oy / s);
+  const sw = Math.min(vw, W / s), sh = Math.min(vh, H / s);
+  return { W, H, vw, vh, s, ox, oy, sx, sy, sw, sh };
 }
 
 /* =====================================================================
- * 亮點偵測引擎（每根絲受光反射 → 一個小亮點）
- *   輸入：ImageData（ROI 區域）
- *   輸出：dots、clusters、target（目標錘的亮點群）
- * 第二階段可替換為 AI 模型，維持相同輸出格式即可
+ * 亮點偵測引擎 v2（局部相對亮度）
+ *   每根絲受光反射 → 一個縱向小亮點；同一錘聚成一群
+ *   第二階段可替換為 AI 模型，維持相同輸出格式即可
  * ===================================================================== */
-function boxBlur(src, w, h, r) { // 積分圖方框平均
+function integral(src, w, h, sq) {
   const I = new Float64Array((w + 1) * (h + 1));
   for (let y = 0; y < h; y++) {
     let row = 0;
-    for (let x = 0; x < w; x++) { row += src[y * w + x]; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row; }
+    for (let x = 0; x < w; x++) { const v = src[y * w + x]; row += sq ? v * v : v; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row; }
   }
-  const out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
-    for (let x = 0; x < w; x++) {
-      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
-      const s = I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0];
-      out[y * w + x] = s / ((y1 - y0) * (x1 - x0));
-    }
-  }
-  return out;
+  return I;
 }
-
-function detectDots(img, scene) {
-  const P = CFG.dots, w = img.width, h = img.height, d = img.data;
-  // 1. 取 RGB 最大值（彩虹色反光也能抓到）
+function boxMean(I, w, h, x, y, r) {
+  const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+  return (I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0]) / ((y1 - y0) * (x1 - x0));
+}
+function detectDots(img, scene, selPt) {
+  const P = CFG.dots, w = img.width, h = img.height, d = img.data, k = w / 1280;
   let m = new Float32Array(w * h);
   for (let i = 0, j = 0; j < m.length; i += 4, j++) m[j] = Math.max(d[i], d[i + 1], d[i + 2]);
-  if (scene === 'mesh' && P.meshPreBlur > 0) m = boxBlur(m, w, h, P.meshPreBlur); // 抹掉網線
-  // 2. 背景（大方框平均）與對比
-  const bg = boxBlur(m, w, h, P.bgRadius);
-  const minC = scene === 'mesh' ? P.meshMinContrast : P.minContrast;
-  const minPeak = scene === 'mesh' ? P.minPeak * 0.85 : P.minPeak;
-  const mask = new Uint8Array(w * h);
-  for (let i = 0; i < mask.length; i++) if (m[i] >= minPeak && m[i] - bg[i] >= minC) mask[i] = 1;
-  // 3. 連通區塊
-  const lab = new Int32Array(w * h); const comps = []; const stack = [];
-  for (let i = 0; i < mask.length; i++) {
-    if (!mask[i] || lab[i]) continue;
-    const id = comps.length + 1; lab[i] = id; stack.push(i);
-    let area = 0, sx = 0, sy = 0, x0 = w, x1 = 0, y0 = h, y1 = 0, peak = 0;
-    while (stack.length) {
-      const k = stack.pop(); const x = k % w, y = (k / w) | 0;
-      area++; sx += x; sy += y; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-      if (m[k] > peak) peak = m[k];
-      if (x > 0 && mask[k - 1] && !lab[k - 1]) { lab[k - 1] = id; stack.push(k - 1); }
-      if (x < w - 1 && mask[k + 1] && !lab[k + 1]) { lab[k + 1] = id; stack.push(k + 1); }
-      if (y > 0 && mask[k - w] && !lab[k - w]) { lab[k - w] = id; stack.push(k - w); }
-      if (y < h - 1 && mask[k + w] && !lab[k + w]) { lab[k + w] = id; stack.push(k + w); }
-    }
-    comps.push({ area, x: sx / area, y: sy / area, bw: x1 - x0 + 1, bh: y1 - y0 + 1, x0, x1, y0, y1, peak });
+  const mesh = scene === 'mesh';
+  if (mesh) { // 先模糊抹掉網線
+    const r = Math.max(1, Math.round(P.meshBlur * k)), I = integral(m, w, h, false), o = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) o[y * w + x] = boxMean(I, w, h, x, y, r);
+    m = o;
   }
-  // 4. 分類：桿子/刻度、過大反光、一般亮點
+  // 局部平均與標準差 → z 分數（反光顆粒密集區的標準差大，自然被壓下）
+  const r = Math.max(4, Math.round(P.win * k));
+  const I1 = integral(m, w, h, false), I2 = integral(m, w, h, true);
+  const zT = mesh ? P.zMesh : P.zOpen, cT = mesh ? P.cMesh : P.cOpen;
+  const mask = new Uint8Array(w * h);
+  let meanB = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, mu = boxMean(I1, w, h, x, y, r), sd = Math.sqrt(Math.max(1, boxMean(I2, w, h, x, y, r) - mu * mu));
+    const v = m[i]; meanB += v;
+    if (v - mu >= cT && (v - mu) / sd >= zT) mask[i] = 1;
+  }
+  meanB /= m.length;
+  // 去掉只有 1px 高的顆粒（絲的反光是縱向短線）
+  const m2 = new Uint8Array(w * h);
+  for (let i = w; i < m.length - w; i++) if (mask[i] && (mask[i - w] || mask[i + w])) m2[i] = 1;
+  // 連通區塊
+  const lab = new Int32Array(w * h), comps = [], stack = [];
+  for (let i = 0; i < m2.length; i++) {
+    if (!m2[i] || lab[i]) continue;
+    const id = comps.length + 1; lab[i] = id; stack.push(i);
+    let area = 0, sx = 0, sy = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+    while (stack.length) {
+      const q = stack.pop(), x = q % w, y = (q / w) | 0;
+      area++; sx += x; sy += y; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x > 0 && m2[q - 1] && !lab[q - 1]) { lab[q - 1] = id; stack.push(q - 1); }
+      if (x < w - 1 && m2[q + 1] && !lab[q + 1]) { lab[q + 1] = id; stack.push(q + 1); }
+      if (y > 0 && m2[q - w] && !lab[q - w]) { lab[q - w] = id; stack.push(q - w); }
+      if (y < h - 1 && m2[q + w] && !lab[q + w]) { lab[q + w] = id; stack.push(q + w); }
+    }
+    comps.push({ area, x: sx / area, y: sy / area, bw: x1 - x0 + 1, bh: y1 - y0 + 1, x0, x1, y0, y1 });
+  }
+  const minA = Math.max(2, P.minArea * k * k), maxA = P.maxArea * k * k;
   const rods = [], dots = [];
   for (const c of comps) {
-    if (c.bh / c.bw > P.rodAspect && c.bh > h * 0.08) { rods.push(c); continue; }
-    if (c.area < P.minArea || c.area > P.maxArea) continue;
+    if (c.bh / c.bw > P.rodAspect && c.bh > h * 0.06) { rods.push(c); continue; }
+    if (c.area < minA || c.area > maxA) continue;
     dots.push(c);
   }
-  // 5. 清晰 vs 失焦（他排亮點較大較糊）
   const medA = median(dots.map((c) => c.area)) || 1;
   for (const c of dots) c.blur = c.area > medA * P.blurAreaRatio;
-  // 6. 分群（距離 < eps 相連）
+  // 分群
   const eps = P.clusterEps * w, n = dots.length, par = dots.map((_, i) => i);
   const find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-    const dx = dots[i].x - dots[j].x; if (Math.abs(dx) > eps) continue;
-    const dy = dots[i].y - dots[j].y; if (dx * dx + dy * dy < eps * eps) par[find(i)] = find(j);
+  const order = dots.map((_, i) => i).sort((a, b) => dots[a].x - dots[b].x);
+  for (let a = 0; a < n; a++) {
+    const i = order[a];
+    for (let b = a + 1; b < n; b++) {
+      const j = order[b]; const dx = dots[j].x - dots[i].x; if (dx > eps) break;
+      const dy = dots[j].y - dots[i].y; if (dx * dx + dy * dy < eps * eps) par[find(i)] = find(j);
+    }
   }
   const groups = new Map();
-  dots.forEach((c, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(c); });
+  dots.forEach((c, i) => { const g = find(i); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c); });
   const clusters = [];
   for (const g of groups.values()) {
     if (g.length < P.minClusterDots) continue;
-    const sharp = g.filter((c) => !c.blur);
+    const sharp = g.filter((c) => !c.blur).length;
     const xs = g.map((c) => c.x), ys = g.map((c) => c.y);
-    const cl = { dots: g, n: g.length, sharp: sharp.length, blur: g.length - sharp.length,
+    clusters.push({ dots: g, n: g.length, sharp, blur: g.length - sharp,
       cx: xs.reduce((a, b) => a + b, 0) / g.length, cy: ys.reduce((a, b) => a + b, 0) / g.length,
-      x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
-    // 越靠近框中心、清晰亮點越多 → 越可能是目標錘
-    const dist = Math.hypot((cl.cx - w / 2) / w, (cl.cy - h / 2) / h);
-    cl.score = cl.sharp / (1 + 4 * dist);
-    clusters.push(cl);
+      x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
   }
-  clusters.sort((a, b) => b.score - a.score);
-  const target = clusters[0] || null;
+  // 目標：使用者點選位置（selPt，0~1）附近的群；未點選＝最靠近畫面中心
+  const px = selPt ? selPt.x * w : w / 2, py = selPt ? selPt.y * h : h / 2;
+  let target = null, best = 1e18;
+  for (const c of clusters) {
+    const inside = px >= c.x0 - eps && px <= c.x1 + eps && py >= c.y0 - eps && py <= c.y1 + eps;
+    const dd = inside ? 0 : Math.hypot(c.cx - px, c.cy - py);
+    const score = dd - (inside ? c.n : 0);
+    if (score < best) { best = score; target = c; }
+  }
+  if (target && selPt && best > w * 0.25) target = null; // 點選處附近沒有亮點群
   if (target) {
     target.isTarget = true;
-    target.rodHit = rods.some((r) => r.x1 >= target.x0 && r.x0 <= target.x1 && r.y1 >= target.y0 && r.y0 <= target.y1);
+    target.rodHit = rods.some((rd) => rd.x1 >= target.x0 && rd.x0 <= target.x1 && rd.y1 >= target.y0 && rd.y0 <= target.y1);
   }
-  // 整體清晰度（拉普拉斯變異數，抽樣計算）
-  let s1 = 0, s2 = 0, cnt = 0;
-  for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x += 2) {
-    const i = y * w + x; const l = 4 * m[i] - m[i - 1] - m[i + 1] - m[i - w] - m[i + w];
-    s1 += l; s2 += l * l; cnt++;
-  }
-  const sharpness = cnt ? s2 / cnt - (s1 / cnt) ** 2 : 0;
-  let meanB = 0; for (let i = 0; i < m.length; i += 7) meanB += m[i]; meanB /= Math.ceil(m.length / 7);
-  return { w, h, dots, rods, clusters, target, sharpness, meanBright: meanB, scene };
+  return { w, h, dots, rods, clusters, target, meanBright: meanB, scene };
 }
 
-/* ---------- 亮點數 → 推估芯數（含邊拍邊學） ---------- */
+/* ---------- 亮點數 → 推估芯數 ---------- */
 function calibFactor(scene) {
-  const ok = recordsCache.filter((r) => r.mode === 'count' && r.scene === scene && r.view === '清楚' && r.core && r.dotSharp > 0);
-  if (ok.length >= CFG.learnMin) return { k: median(ok.map((r) => +r.core / r.dotSharp)), n: ok.length, learned: true };
-  return { k: (CFG.calib && CFG.calib[scene]) || 1, n: ok.length, learned: false };
+  if (CFG.learnEnabled) {
+    const ok = recordsCache.filter((r) => r.mode === 'count' && r.scene === scene && r.view === '清楚' && r.core && r.dotSharp > 0);
+    if (ok.length >= CFG.learnMin) return { k: median(ok.map((r) => +r.core / r.dotSharp)), n: ok.length, learned: true };
+  }
+  return { k: (CFG.calib && CFG.calib[scene]) || 1, n: 0, learned: false };
 }
 function estimateSpec(dotCount, scene) {
-  if (!dotCount) return { spec: null, conf: 0, adj: 0, cal: calibFactor(scene) };
-  const cal = calibFactor(scene); const adj = dotCount * cal.k;
-  let best = null, bestD = 1e9;
+  const cal = calibFactor(scene);
+  if (!dotCount) return { spec: null, conf: 0, adj: 0, cal };
+  const adj = dotCount * cal.k; let best = null, bestD = 1e9;
   for (const s of CFG.specs) { const dd = Math.abs(Math.log(adj / s)); if (dd < bestD) { bestD = dd; best = s; } }
-  const conf = Math.max(0, 1 - bestD / Math.log(1.25)); // 偏差 25% 以上信心為 0
-  return { spec: best, conf, adj, cal };
+  return { spec: best, conf: Math.max(0, 1 - bestD / Math.log(1.25)), adj, cal };
 }
 
 /* =====================================================================
- * 即時分析與提醒（每 250ms）
+ * 即時分析（每 300ms）：全畫面搜尋、點選鎖定、簡化提醒
  * ===================================================================== */
 const proc = document.createElement('canvas');
 const pctx = proc.getContext('2d', { willReadFrequently: true });
-let live = null, allGreenSince = 0, liveTimer = null, capturing = false;
+let live = null, okSince = 0, capturing = false, selPt = null, okHist = [];
 
 function guideFrom(res) {
-  const G = CFG.guide; const msgs = []; let level = 'ok';
-  const bad = (m) => { msgs.push(m); level = 'bad'; };
-  const warn = (m) => { msgs.push(m); if (level === 'ok') level = 'warn'; };
-  if (res.meanBright < 25) bad('畫面太暗，請開補光');
-  const t = res.target;
-  if (!t || t.sharp < G.minDots) {
-    bad('找不到亮點群：請補光並調整角度');
-  } else {
-    const cxr = t.cx / res.w - 0.5, cyr = t.cy / res.h - 0.5;
-    if (cxr < -G.centerTolX) warn('⬅️ 目標偏左，手機往左移');
-    else if (cxr > G.centerTolX) warn('➡️ 目標偏右，手機往右移');
-    if (cyr < -G.centerTolY) warn('⬆️ 目標偏上，手機往上移');
-    else if (cyr > G.centerTolY) warn('⬇️ 目標偏下，手機往下移');
-    const wr = (t.x1 - t.x0) / res.w;
-    if (wr < G.minWidth) warn('🔍 太遠，請靠近一點');
-    else if (wr > G.maxWidth || t.x0 < res.w * 0.02 || t.x1 > res.w * 0.98) warn('↔️ 太近或超出框，請退後');
-    if (t.sharp && t.blur / t.n > G.overlapRatio) warn('⚠️ 與其他錘重疊，請左右平移錯開');
-    if (t.rodHit) warn('⚠️ 桿子擋到目標，請偏移避開');
+  const t = res.target, tips = [];
+  if (!t || t.sharp < CFG.guide.minDots) {
+    return { level: 'bad', msgs: [selPt ? '點選處沒有亮點群，請重新點選或調整角度' : '找不到亮點群：請開補光、稍微抬頭或調整角度'], tips };
   }
-  if (Tilt.enabled && Tilt.roll != null && Math.abs(Tilt.roll) > G.rollTol) warn(`📐 手機請轉正（歪 ${Math.abs(Tilt.roll).toFixed(0)}°）`);
-  if (!msgs.length) msgs.push('✅ 位置良好，可以拍照');
-  return { level, msgs };
+  const wr = (t.x1 - t.x0) / res.w;
+  if (wr < CFG.guide.smallWidth) tips.push('目標偏小，可按「🔍」放大');
+  if (t.rodHit) tips.push('桿子擋到目標');
+  if (t.n > 300 && wr > 0.35) tips.push('擋板反光過強，請稍微側一點角度');
+  if (t.blur / t.n > 0.3) tips.push('目標有失焦亮點');
+  return { level: 'ok', msgs: [`✅ 已鎖定目標（${selPt ? '點選' : '中心'}）`], tips };
 }
 
 function liveTick() {
   if (capturing || !$('labelSheet').classList.contains('hidden') || document.hidden) return;
   const v = $('video'); if (!v.videoWidth) return;
-  if (settings.mode !== 'count') { live = null; drawOverlay(); return; }
-  const { sx, sy, sw, sh } = roiOnVideo();
-  const pw = CFG.dots.procW, ph = Math.round(pw * sh / sw);
+  if (settings.mode !== 'count') { live = null; drawOverlay(); $('guideMsg').textContent = '🔍 毛絲模式：對準絲線後拍照'; $('guideMsg').className = ''; return; }
+  const M = viewMap();
+  const pw = CFG.dots.liveW, ph = Math.round(pw * M.sh / M.sw);
   if (proc.width !== pw || proc.height !== ph) { proc.width = pw; proc.height = ph; }
-  pctx.drawImage(v, sx, sy, sw, sh, 0, 0, pw, ph);
-  const res = detectDots(pctx.getImageData(0, 0, pw, ph), settings.scene);
+  pctx.drawImage(v, M.sx, M.sy, M.sw, M.sh, 0, 0, pw, ph);
+  const res = detectDots(pctx.getImageData(0, 0, pw, ph), settings.scene, selPt);
+  if (selPt && res.target) selPt = { x: res.target.cx / res.w, y: res.target.cy / res.h }; // 跟著目標移動
   const g = guideFrom(res);
+  okHist.push(g.level === 'ok'); if (okHist.length > 4) okHist.shift();
+  const stableOk = okHist.filter(Boolean).length >= 3; // 平滑：4 次中 3 次 OK 才算 OK
   const est = res.target ? estimateSpec(res.target.sharp, settings.scene) : null;
-  live = { res, g, est };
+  live = { res, g, est, stableOk };
   drawOverlay();
-  const gm = $('guideMsg'); gm.textContent = g.msgs.slice(0, 2).join('　'); gm.className = g.level === 'ok' ? 'ok' : g.level === 'bad' ? 'bad' : '';
-  $('liveInfo').textContent = res.target
-    ? `即時：目標 ${res.target.sharp} 點${res.target.blur ? `（失焦 ${res.target.blur}）` : ''}　${est && est.spec ? `→ 約 ${est.spec} 芯` : ''}　（僅供參考）`
-    : '';
-  // 自動拍照
-  if (settings.autoCapture && g.level === 'ok') {
-    if (!allGreenSince) allGreenSince = performance.now();
-    else if (performance.now() - allGreenSince > CFG.guide.autoHoldMs) { allGreenSince = 0; doCapture(true); }
-  } else allGreenSince = 0;
+  const gm = $('guideMsg');
+  gm.textContent = g.msgs[0] + (g.tips.length ? '　｜' + g.tips.join('、') : '');
+  gm.className = stableOk ? 'ok' : (g.level === 'bad' ? 'bad' : '');
+  $('liveInfo').textContent = res.target ? `目標 ${res.target.sharp} 點${est && est.spec ? `（參考：約 ${est.spec} 芯）` : ''}　點畫面可改選目標` : '點一下畫面上的亮點群可選定目標';
+  if (settings.autoCapture && stableOk) {
+    if (!okSince) okSince = performance.now();
+    else if (performance.now() - okSince > CFG.guide.autoHoldMs) { okSince = 0; doCapture(true); }
+  } else okSince = 0;
 }
 
 function drawOverlay() {
-  const c = $('overlay'), dpr = window.devicePixelRatio || 1;
-  const { x, y, w, h, W, H } = roiOnScreen();
+  const c = $('overlay'), dpr = window.devicePixelRatio || 1, el = $('camWrap');
+  const W = el.clientWidth, H = el.clientHeight;
   c.width = W * dpr; c.height = H * dpr;
   const g = c.getContext('2d'); g.scale(dpr, dpr);
-  g.fillStyle = 'rgba(0,0,0,0.5)';
-  g.beginPath(); g.rect(0, 0, W, H); g.rect(x + w, y, -w, h); g.fill('evenodd');
-  const lvl = settings.mode === 'count' ? (live ? live.g.level : 'bad') : 'fuzz';
-  const color = { ok: '#00e676', warn: '#ffb300', bad: '#ff1744', fuzz: '#29b6f6' }[lvl];
-  g.strokeStyle = color; g.lineWidth = 4; g.strokeRect(x, y, w, h);
-  // 中心十字
-  g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 1;
-  g.beginPath(); g.moveTo(x + w / 2 - 12, y + h / 2); g.lineTo(x + w / 2 + 12, y + h / 2);
-  g.moveTo(x + w / 2, y + h / 2 - 12); g.lineTo(x + w / 2, y + h / 2 + 12); g.stroke();
   if (settings.mode === 'fuzz') {
-    g.fillStyle = '#29b6f6'; g.font = 'bold 14px sans-serif'; g.fillText('毛絲拍攝區', x + 6, y + 18);
+    const s = Math.min(W, H) * 0.8; g.strokeStyle = '#29b6f6'; g.lineWidth = 3; g.strokeRect((W - s) / 2, (H - s) / 2, s, s);
     return;
   }
+  // 中心十字
+  g.strokeStyle = 'rgba(255,255,255,.5)'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(W / 2 - 14, H / 2); g.lineTo(W / 2 + 14, H / 2); g.moveTo(W / 2, H / 2 - 14); g.lineTo(W / 2, H / 2 + 14); g.stroke();
   if (!live) return;
-  const r = live.res, kx = w / r.w, ky = h / r.h;
-  for (const rod of r.rods) { g.strokeStyle = 'rgba(255,23,68,.7)'; g.lineWidth = 1; g.strokeRect(x + rod.x0 * kx, y + rod.y0 * ky, rod.bw * kx, rod.bh * ky); }
+  const r = live.res, kx = W / r.w, ky = H / r.h;
+  g.font = 'bold 13px sans-serif';
   for (const cl of r.clusters) {
-    for (const d of cl.dots) {
-      g.beginPath(); g.arc(x + d.x * kx, y + d.y * ky, cl.isTarget ? 4 : 3, 0, Math.PI * 2);
-      g.strokeStyle = cl.isTarget ? (d.blur ? '#ffb300' : '#00e676') : 'rgba(180,180,180,.8)';
-      g.lineWidth = cl.isTarget ? 2 : 1; g.stroke();
+    const t = cl.isTarget;
+    if (t) for (const d of cl.dots) { // 只畫目標群的亮點，其他群只畫框
+      g.beginPath(); g.arc(d.x * kx, d.y * ky, 3, 0, Math.PI * 2);
+      g.strokeStyle = t ? (d.blur ? '#ffb300' : '#00e676') : 'rgba(200,200,200,.7)'; g.lineWidth = t ? 2 : 1; g.stroke();
     }
-    if (cl.isTarget) {
-      g.strokeStyle = '#00e676'; g.setLineDash([5, 4]); g.lineWidth = 2;
-      g.strokeRect(x + cl.x0 * kx - 6, y + cl.y0 * ky - 6, (cl.x1 - cl.x0) * kx + 12, (cl.y1 - cl.y0) * ky + 12);
-      g.setLineDash([]);
-    }
+    const bx = cl.x0 * kx - 6, by = cl.y0 * ky - 6, bw = (cl.x1 - cl.x0) * kx + 12, bh = (cl.y1 - cl.y0) * ky + 12;
+    g.strokeStyle = t ? (live.stableOk ? '#00e676' : '#ffb300') : 'rgba(200,200,200,.6)';
+    g.lineWidth = t ? 3 : 1; g.setLineDash(t ? [] : [4, 4]); g.strokeRect(bx, by, bw, bh); g.setLineDash([]);
+    const label = `${cl.sharp}`; const tw = g.measureText(label).width;
+    g.fillStyle = t ? '#00e676' : 'rgba(0,0,0,.6)'; g.fillRect(bx, by - 18, tw + 8, 17);
+    g.fillStyle = t ? '#000' : '#ddd'; g.fillText(label, bx + 4, by - 5);
   }
+  if (selPt) { g.strokeStyle = '#29b6f6'; g.lineWidth = 2; g.beginPath(); g.arc(selPt.x * W, selPt.y * H, 10, 0, Math.PI * 2); g.stroke(); }
 }
 
 /* =====================================================================
- * 拍照：連拍挑最清楚 → 裁 ROI（＋全幅原圖）→ 亮點分析
+ * 拍照：連拍 3 幀挑最清楚 → 分析整個畫面 → 裁切目標（原始解析度）＋整個畫面圖
  * ===================================================================== */
 function lapVar(ctx, w, h) {
-  const d = ctx.getImageData(0, 0, w, h).data; let s1 = 0, s2 = 0, n = 0;
-  const g = new Float32Array(w * h);
+  const d = ctx.getImageData(0, 0, w, h).data; let s1 = 0, s2 = 0, n = 0; const g = new Float32Array(w * h);
   for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
-  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
-    const i = y * w + x; const l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]; s1 += l; s2 += l * l; n++;
-  }
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; const l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]; s1 += l; s2 += l * l; n++; }
   return s2 / n - (s1 / n) ** 2;
 }
 const nextFrame = (v) => new Promise((r) => (v.requestVideoFrameCallback ? v.requestVideoFrameCallback(() => r()) : setTimeout(r, 70)));
+const toBlob = (c, q) => new Promise((r) => c.toBlob(r, 'image/jpeg', q));
 
-async function captureBest() {
-  const v = $('video'); if (!v.videoWidth) throw new Error('相機尚未就緒');
-  const mode = settings.mode, C = CFG.capture[mode];
-  const { sx, sy, sw, sh } = roiOnVideo();
-  const outW = Math.round(Math.min(C.outW, Math.max(640, sw))), outH = Math.round(outW * sh / sw);
-  const probe = document.createElement('canvas'); probe.width = 240; probe.height = Math.round(240 * sh / sw);
-  const pc = probe.getContext('2d', { willReadFrequently: true });
-  let best = null, bestScore = -1, bestFull = null; const scores = [];
-  for (let i = 0; i < CFG.capture.burst; i++) {
-    await nextFrame(v);
-    const fc = document.createElement('canvas'); fc.width = outW; fc.height = outH;
-    fc.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, outW, outH);
-    pc.drawImage(fc, 0, 0, probe.width, probe.height);
-    const sc = lapVar(pc, probe.width, probe.height); scores.push(Math.round(sc));
-    if (sc > bestScore) {
-      bestScore = sc; best = fc;
-      if (settings.saveFull) { // 同一幀的全幅原圖
-        const k = Math.min(1, CFG.capture.fullMax / Math.max(v.videoWidth, v.videoHeight));
-        const ff = document.createElement('canvas'); ff.width = Math.round(v.videoWidth * k); ff.height = Math.round(v.videoHeight * k);
-        ff.getContext('2d').drawImage(v, 0, 0, ff.width, ff.height); bestFull = ff;
+/* 由一張「來源畫面」（canvas，原始解析度的可見區域）產生分析結果與輸出圖 */
+async function buildCapture(src, meta) {
+  const mode = settings.mode, C = CFG.capture;
+  const out = { ...meta, srcW: src.width, srcH: src.height };
+  if (mode === 'fuzz') {
+    const s = Math.round(Math.min(src.width, src.height) * 0.8), ox = (src.width - s) / 2, oy = (src.height - s) / 2;
+    const o = Math.min(C.fuzzMax, s); const cc = document.createElement('canvas'); cc.width = cc.height = o;
+    cc.getContext('2d').drawImage(src, ox, oy, s, s, 0, 0, o, o);
+    out.blob = await toBlob(cc, C.fuzzQuality); out.outW = o; out.outH = o; out.ana = null;
+  } else {
+    // 分析整個畫面（1280 寬）
+    const pw = Math.min(CFG.dots.capW, src.width), ph = Math.round(pw * src.height / src.width);
+    const ac = document.createElement('canvas'); ac.width = pw; ac.height = ph;
+    const actx = ac.getContext('2d', { willReadFrequently: true }); actx.drawImage(src, 0, 0, pw, ph);
+    const res = detectDots(actx.getImageData(0, 0, pw, ph), settings.scene, meta.selPt || null);
+    const t = res.target, est = estimateSpec(t ? t.sharp : 0, settings.scene), g = guideFrom(res);
+    // 目標裁切（原始解析度，四周留 35% 邊界）
+    const k = src.width / pw;
+    let cx0, cy0, cw, ch;
+    if (t) {
+      const bw = (t.x1 - t.x0) * k, bh = (t.y1 - t.y0) * k, padX = Math.max(bw * 0.35, 60), padY = Math.max(bh * 0.6, 60);
+      cx0 = Math.max(0, t.x0 * k - padX); cy0 = Math.max(0, t.y0 * k - padY);
+      cw = Math.min(src.width - cx0, bw + padX * 2); ch = Math.min(src.height - cy0, bh + padY * 2);
+    } else { cw = src.width * 0.6; ch = src.height * 0.35; cx0 = (src.width - cw) / 2; cy0 = (src.height - ch) / 2; }
+    const sc = Math.min(1, C.cropMax / Math.max(cw, ch));
+    const cc = document.createElement('canvas'); cc.width = Math.round(cw * sc); cc.height = Math.round(ch * sc);
+    cc.getContext('2d').drawImage(src, cx0, cy0, cw, ch, 0, 0, cc.width, cc.height);
+    out.blob = await toBlob(cc, C.cropQuality); out.outW = cc.width; out.outH = cc.height;
+    out.cropRect = [cx0, cy0, cw, ch].map(Math.round);
+    out.ana = {
+      engine: 'dots-v2', res, est, guide: g,
+      feat: {
+        dotSharp: t ? t.sharp : 0, dotBlur: t ? t.blur : 0, dotTotal: res.dots.length, clusters: res.clusters.length,
+        tWidth: t ? +((t.x1 - t.x0) / res.w).toFixed(3) : 0, tHeight: t ? +((t.y1 - t.y0) / res.h).toFixed(3) : 0,
+        tCx: t ? +(t.cx / res.w).toFixed(3) : 0, tCy: t ? +(t.cy / res.h).toFixed(3) : 0,
+        rodHit: t ? !!t.rodHit : false, rods: res.rods.length, meanBright: +res.meanBright.toFixed(1),
+        estSpec: est.spec, estConf: +est.conf.toFixed(2), calibK: +est.cal.k.toFixed(3),
+        guideLevel: g.level, guideMsgs: [...g.msgs, ...g.tips].join(' / '), selected: !!meta.selPt
       }
-    }
+    };
   }
-  const blob = await new Promise((r) => best.toBlob(r, 'image/jpeg', C.quality));
-  const full = bestFull ? await new Promise((r) => bestFull.toBlob(r, 'image/jpeg', CFG.capture.fullQuality)) : null;
-  return { canvas: best, blob, full, outW, outH, roiNative: [Math.round(sw), Math.round(sh)],
-    roiRect: [sx, sy, sw, sh].map((n) => Math.round(n)), video: [v.videoWidth, v.videoHeight], sharpScores: scores, bestSharp: Math.round(bestScore) };
+  if (settings.saveFull) {
+    const sc = Math.min(1, C.viewMax / Math.max(src.width, src.height));
+    const vc = document.createElement('canvas'); vc.width = Math.round(src.width * sc); vc.height = Math.round(src.height * sc);
+    vc.getContext('2d').drawImage(src, 0, 0, vc.width, vc.height);
+    out.full = await toBlob(vc, C.viewQuality);
+  }
+  return out;
 }
 
-function analyzeCapture(cap) {
-  if (settings.mode !== 'count') return null;
-  const pw = CFG.dots.procW, ph = Math.round(pw * cap.outH / cap.outW);
-  const c = document.createElement('canvas'); c.width = pw; c.height = ph;
-  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(cap.canvas, 0, 0, pw, ph);
-  const res = detectDots(ctx.getImageData(0, 0, pw, ph), settings.scene);
-  const g = guideFrom(res); const t = res.target;
-  const est = estimateSpec(t ? t.sharp : 0, settings.scene);
-  return {
-    engine: 'dots-v1', res, guide: g, est,
-    feat: {
-      dotTotal: res.dots.length, clusters: res.clusters.length,
-      dotSharp: t ? t.sharp : 0, dotBlur: t ? t.blur : 0,
-      tWidth: t ? +((t.x1 - t.x0) / res.w).toFixed(3) : 0, tHeight: t ? +((t.y1 - t.y0) / res.h).toFixed(3) : 0,
-      tCx: t ? +(t.cx / res.w).toFixed(3) : 0, tCy: t ? +(t.cy / res.h).toFixed(3) : 0,
-      rodHit: t ? !!t.rodHit : false, rods: res.rods.length,
-      sharpness: Math.round(res.sharpness), meanBright: +res.meanBright.toFixed(1),
-      estSpec: est.spec, estConf: +est.conf.toFixed(2), calibK: +est.cal.k.toFixed(3), calibN: est.cal.n,
-      guideLevel: g.level, guideMsgs: g.msgs.join(' / ')
-    }
-  };
+async function captureLive() {
+  const v = $('video'); if (!v.videoWidth) throw new Error('相機尚未就緒');
+  const M = viewMap();
+  const probe = document.createElement('canvas'); probe.width = 240; probe.height = Math.round(240 * M.sh / M.sw);
+  const pc = probe.getContext('2d', { willReadFrequently: true });
+  let best = null, bestScore = -1;
+  for (let i = 0; i < CFG.capture.burst; i++) {
+    await nextFrame(v);
+    const fc = document.createElement('canvas'); fc.width = Math.round(M.sw); fc.height = Math.round(M.sh);
+    fc.getContext('2d').drawImage(v, M.sx, M.sy, M.sw, M.sh, 0, 0, fc.width, fc.height);
+    pc.drawImage(fc, 0, 0, probe.width, probe.height);
+    const sc = lapVar(pc, probe.width, probe.height);
+    if (sc > bestScore) { bestScore = sc; best = fc; }
+  }
+  return buildCapture(best, { source: 'live', selPt, sharp: Math.round(bestScore), zoom: settings.zoom || 1,
+    hwZoom: Cam.hwZoom, lens: lensName(Cam.label), video: [v.videoWidth, v.videoHeight], viewRect: [M.sx, M.sy, M.sw, M.sh].map(Math.round) });
+}
+
+async function captureFromFile(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  let src;
+  if (bmp) { src = document.createElement('canvas'); src.width = bmp.width; src.height = bmp.height; src.getContext('2d').drawImage(bmp, 0, 0); }
+  else {
+    const img = new Image(); img.src = URL.createObjectURL(file); await img.decode();
+    src = document.createElement('canvas'); src.width = img.naturalWidth; src.height = img.naturalHeight; src.getContext('2d').drawImage(img, 0, 0);
+  }
+  const k = Math.min(1, 4032 / Math.max(src.width, src.height)); // 過大的照片先縮
+  if (k < 1) { const s2 = document.createElement('canvas'); s2.width = Math.round(src.width * k); s2.height = Math.round(src.height * k); s2.getContext('2d').drawImage(src, 0, 0, s2.width, s2.height); src = s2; }
+  return buildCapture(src, { source: 'system', selPt: null, sharp: 0, zoom: 1, hwZoom: false, lens: '系統相機', video: [src.width, src.height], viewRect: [0, 0, src.width, src.height] });
 }
 
 /* =====================================================================
- * 標註面板
+ * App 內確認視窗（取代系統 confirm：iOS 跳系統視窗後相機畫面會凍結）
+ * ===================================================================== */
+function askConfirm(msg, okText = '確定', danger = false) {
+  return new Promise((resolve) => {
+    $('confirmMsg').textContent = msg; $('btnConfirmOk').textContent = okText;
+    $('btnConfirmOk').className = 'act-btn ' + (danger ? 'danger' : 'primary');
+    $('confirmSheet').classList.remove('hidden');
+    const done = (v) => { $('confirmSheet').classList.add('hidden'); $('btnConfirmOk').onclick = $('btnConfirmCancel').onclick = null; resumeVideo(); resolve(v); };
+    $('btnConfirmOk').onclick = () => done(true); $('btnConfirmCancel').onclick = () => done(false);
+  });
+}
+
+/* ---------- 相機畫面看門狗：畫面暫停 → 自動播放；1.5 秒無新畫格 → 重啟相機 ---------- */
+let lastFrameAt = performance.now(), frameCbOn = false;
+function watchFrames() {
+  const v = $('video'); if (!v.requestVideoFrameCallback || frameCbOn) return;
+  frameCbOn = true;
+  const cb = () => { lastFrameAt = performance.now(); v.requestVideoFrameCallback(cb); };
+  v.requestVideoFrameCallback(cb);
+}
+function resumeVideo() { const v = $('video'); if (v.srcObject && v.paused) v.play().catch(() => {}); }
+let restarting = false;
+async function watchdog() {
+  if (document.hidden || restarting) return;
+  const v = $('video'); if (!v.srcObject) return;
+  if (v.paused) { resumeVideo(); return; }
+  if (frameCbOn && performance.now() - lastFrameAt > 1500 && !capturing) {
+    restarting = true; await Cam.start(); lastFrameAt = performance.now(); restarting = false;
+  }
+}
+
+/* =====================================================================
+ * 標註面板（快拍模式關閉時使用）／快拍
  * ===================================================================== */
 let current = null;
-function loadLast() { try { return JSON.parse(localStorage.getItem(LS_LAST) || '{}'); } catch { return {}; } }
-
-function openLabelSheet(cap, ana) {
-  const last = loadLast(), mode = settings.mode;
-  current = { cap, ana, mode, cond: { scene: settings.scene, spindle: settings.spindle, light: settings.light },
-    tilt: { roll: Tilt.roll != null ? +Tilt.roll.toFixed(1) : null, pitch: Tilt.pitch != null ? +Tilt.pitch.toFixed(1) : null },
-    labels: mode === 'count' ? { core: last.core || null, section: last.section || null, status: null, view: '清楚' } : { fuzz: '未判' } };
+function condSnapshot() {
+  return { scene: settings.scene, spindle: settings.spindle, light: settings.light, mode: settings.mode,
+    tilt: { roll: Tilt.roll != null ? +Tilt.roll.toFixed(1) : null, pitch: Tilt.pitch != null ? +Tilt.pitch.toFixed(1) : null } };
+}
+function makeRecord(cap, cond, labels, note) {
+  const now = new Date(cap.time);
+  return {
+    id: uuid(), ts: now.getTime(), localTime: stamp(now), isoTime: now.toISOString(),
+    mode: cond.mode, scene: cond.mode === 'count' ? cond.scene : '', spindle: cond.spindle || '', light: cond.light,
+    machine: settings.machine || '', operator: settings.operator || '',
+    core: labels.core || '', section: labels.section || '', status: labels.status || '', view: labels.view || '', fuzz: labels.fuzz || '',
+    note: note || '', source: cap.source, zoom: cap.zoom, hwZoom: cap.hwZoom, lens: cap.lens,
+    imgW: cap.outW, imgH: cap.outH, srcW: cap.srcW, srcH: cap.srcH, cropRect: cap.cropRect || null, viewRect: cap.viewRect, video: cap.video,
+    sharp: cap.sharp, bytes: cap.blob.size + (cap.full ? cap.full.size : 0), hasFull: !!cap.full,
+    tiltRoll: cond.tilt.roll, tiltPitch: cond.tilt.pitch,
+    ...(cap.ana ? cap.ana.feat : {}), engine: cap.ana ? cap.ana.engine : '',
+    ruleVersion: CFG.version, appVersion: APP_VERSION, auto: !!cap.auto, quick: !!labels._quick,
+    uploaded: 0, uploadedAt: null, serverName: null
+  };
+}
+function openLabelSheet(cap) {
+  const mode = settings.mode, ana = cap.ana;
+  current = { cap, cond: condSnapshot(),
+    labels: mode === 'count' ? { core: settings.core || null, section: settings.section || null, status: 'OK', view: '清楚' } : { fuzz: '未判' } };
   $('shotImg').src = URL.createObjectURL(cap.blob);
   document.querySelectorAll('#labelSheet [data-only]').forEach((el) => el.classList.toggle('hidden', el.dataset.only !== mode));
-  const condTxt = `${mode === 'count' ? SCENE_TXT[settings.scene] + '｜' : ''}錘位 ${settings.spindle || '未指定'}｜${LIGHT_TXT[settings.light]}`;
+  const condTxt = `${mode === 'count' ? SCENE_TXT[settings.scene] + '｜' : ''}錘位 ${settings.spindle || '未指定'}｜${LIGHT_TXT[settings.light]}｜${cap.lens} ${cap.zoom}x`;
   if (ana) {
     const F = ana.feat, E = ana.est;
     $('analysis').innerHTML = `
       <div class="hd">系統推估（亮點計數・非 AI，僅供參考）</div>
-      <div>目標亮點：<span class="big">${F.dotSharp}</span> 點　${F.dotBlur ? `（失焦/他排 ${F.dotBlur}）` : ''}</div>
-      <div>推估：<span class="big">${E.spec ? E.spec + ' 芯' : '—'}</span>　信心 ${(E.conf * 100).toFixed(0)}%
-        ${E.conf < 0.3 && E.spec ? '<span class="warn">（不確定）</span>' : ''}</div>
-      <div class="sub">校正係數 ${E.cal.k.toFixed(2)}（${E.cal.learned ? `已從 ${E.cal.n} 筆標註學習` : `預設值，標註滿 ${CFG.learnMin} 筆「清楚」後自動學習`}）</div>
+      <div>目標亮點：<span class="big">${F.dotSharp}</span> 點　${F.dotBlur ? `（失焦 ${F.dotBlur}）` : ''}</div>
+      <div>參考推估：<span class="big">${E.spec ? E.spec + ' 芯' : '—'}</span>　<span class="sub">（測試期尚未校正，請以實際答案為準）</span></div>
       ${ana.guide.level !== 'ok' ? `<div class="warn">• ${ana.guide.msgs.join('<br>• ')}</div>` : ''}
-      <div class="sub">${condTxt}｜${cap.outW}×${cap.outH}｜清晰度 ${cap.bestSharp}${current.tilt.roll != null ? `｜歪 ${current.tilt.roll}° 仰 ${current.tilt.pitch}°` : ''}</div>`;
+      <div class="sub">${condTxt}｜${cap.outW}×${cap.outH}</div>`;
   } else {
-    $('analysis').innerHTML = `<div class="hd">毛絲照片</div><div class="sub">${condTxt}｜${cap.outW}×${cap.outH}｜清晰度 ${cap.bestSharp}</div>`;
+    $('analysis').innerHTML = `<div class="hd">毛絲照片</div><div class="sub">${condTxt}｜${cap.outW}×${cap.outH}</div>`;
   }
-  document.querySelectorAll('#labelSheet .btn-grid').forEach((grid) => {
-    const sug = grid.dataset.field === 'core' && ana && ana.est.spec ? String(ana.est.spec) : null;
-    grid.querySelectorAll('button').forEach((b) => b.classList.toggle('sug', !!sug && b.dataset.v === sug));
-  });
   $('note').value = '';
   refreshLabelButtons();
   $('labelSheet').classList.remove('hidden');
@@ -967,70 +1103,75 @@ function refreshLabelButtons() {
     grid.querySelectorAll('button').forEach((b) => b.classList.toggle('sel', b.dataset.v === v));
   });
   const L = current.labels;
-  $('btnSave').disabled = current.mode === 'count' ? !(L.core && L.section && L.status) : !L.fuzz;
+  $('btnSave').disabled = current.cond.mode === 'count' ? !(L.core && L.section && L.status) : !L.fuzz;
 }
 function closeLabelSheet() {
   if ($('shotImg').src) URL.revokeObjectURL($('shotImg').src);
-  $('labelSheet').classList.add('hidden'); current = null;
+  $('labelSheet').classList.add('hidden'); current = null; resumeVideo();
 }
-
 async function saveCurrent() {
   if (!current) return;
-  const L = current.labels, now = new Date(current.cap.time), cap = current.cap;
-  const rec = {
-    id: uuid(), ts: now.getTime(), localTime: stamp(now), isoTime: now.toISOString(),
-    mode: current.mode, scene: current.mode === 'count' ? current.cond.scene : '', spindle: current.cond.spindle || '',
-    light: current.cond.light, machine: settings.machine || '', operator: settings.operator || '',
-    core: L.core || '', section: L.section || '', status: L.status || '', view: L.view || '', fuzz: L.fuzz || '',
-    note: $('note').value.trim(),
-    imgW: cap.outW, imgH: cap.outH, roiRect: cap.roiRect, video: cap.video, sharp: cap.bestSharp,
-    bytes: cap.blob.size + (cap.full ? cap.full.size : 0), hasFull: !!cap.full,
-    tiltRoll: current.tilt.roll, tiltPitch: current.tilt.pitch,
-    ...(current.ana ? current.ana.feat : {}), engine: current.ana ? current.ana.engine : '',
-    ruleVersion: CFG.version, appVersion: APP_VERSION, auto: !!cap.auto,
-    uploaded: 0, uploadedAt: null, serverName: null
-  };
+  const rec = makeRecord(current.cap, current.cond, current.labels, $('note').value.trim());
   try {
-    await DB.add(rec, cap.blob, cap.full);
-    if (current.mode === 'count') localStorage.setItem(LS_LAST, JSON.stringify({ core: L.core, section: L.section }));
+    await DB.add(rec, current.cap.blob, current.cap.full);
+    if (rec.mode === 'count') { settings.core = rec.core; settings.section = rec.section; saveSettings(); renderCond(); }
     closeLabelSheet();
-    toast(rec.mode === 'count' ? `✅ 已儲存（${rec.core}芯／錘位 ${rec.spindle || '-'}／${rec.status}）` : `✅ 已儲存（毛絲：${rec.fuzz}）`);
+    toast(rec.mode === 'count' ? `✅ 已儲存（${rec.core}芯／錘${rec.spindle || '-'}／${rec.status}）` : `✅ 已儲存（毛絲：${rec.fuzz}）`);
     refreshAll();
-  } catch (e) {
-    toast('儲存失敗：' + e.message + '（可能空間不足，請先匯出）', true, 5000);
-  }
+  } catch (e) { toast('儲存失敗：' + e.message + '（可能空間不足，請先匯出）', true, 5000); }
+}
+
+/* ---------- 快拍：直接存檔，顯示可改 NG／刪除 ---------- */
+let lastQuick = null, quickTimer = null;
+async function quickSave(cap) {
+  const cond = condSnapshot();
+  const labels = cond.mode === 'count'
+    ? { core: settings.core, section: settings.section, status: 'OK', view: '清楚', _quick: 1 }
+    : { fuzz: '未判', _quick: 1 };
+  const rec = makeRecord(cap, cond, labels, '');
+  await DB.add(rec, cap.blob, cap.full);
+  lastQuick = rec;
+  const t = cond.mode === 'count'
+    ? `✅ 已存｜${rec.core}芯 ${rec.section}｜錘${rec.spindle || '-'}｜目標 ${rec.dotSharp ?? 0} 點`
+    : '✅ 已存｜毛絲照片';
+  $('quickText').textContent = t; $('btnQuickNG').classList.toggle('hidden', cond.mode !== 'count');
+  $('quickBar').classList.remove('hidden');
+  clearTimeout(quickTimer); quickTimer = setTimeout(() => $('quickBar').classList.add('hidden'), 6000);
+  refreshAll();
 }
 
 /* =====================================================================
- * 拍攝條件列與錘位選擇
+ * 拍攝條件列、芯數答案、錘位
  * ===================================================================== */
 function renderCond() {
   document.querySelectorAll('.mode-btn').forEach((b) => b.classList.toggle('sel', b.dataset.mode === settings.mode));
   document.querySelectorAll('#condBar [data-only]').forEach((el) => el.classList.toggle('hidden', el.dataset.only !== settings.mode));
+  $('answerRow').classList.toggle('hidden', settings.mode !== 'count' || !settings.quick);
   document.querySelectorAll('#condBar .seg').forEach((seg) => {
     const v = settings[seg.dataset.cond];
     seg.querySelectorAll('button').forEach((b) => b.classList.toggle('sel', b.dataset.v === v));
   });
+  $('btnCore').textContent = (settings.core ? `${settings.core} 芯` : '選芯數') + ' ▾';
+  $('btnCore').classList.toggle('need', !settings.core);
   $('btnSpindle').textContent = (settings.spindle ? `錘位 ${settings.spindle}` : '未指定') + ' ▾';
   $('btnAuto').classList.toggle('on', settings.autoCapture);
-  $('btnShoot').textContent = settings.mode === 'count' ? '📸 拍照（根數）' : '📸 拍照（毛絲）';
-  $('guideMsg').classList.toggle('hidden', settings.mode !== 'count');
-  $('liveInfo').textContent = '';
+  $('btnZoom').textContent = `🔍 ${settings.zoom || 1}x`;
+  $('btnLens').textContent = `🔭 ${lensName(Cam.label)}`;
+  $('btnShoot').textContent = settings.quick ? (settings.mode === 'count' ? '⚡ 快拍（根數）' : '⚡ 快拍（毛絲）') : (settings.mode === 'count' ? '📸 拍照（根數）' : '📸 拍照（毛絲）');
   drawOverlay();
 }
 function renderSpindleGrid() {
   const grid = $('spindleGrid'); const sel = settings.spindle;
-  const btn = (n) => `<button data-sp="${n}" class="${String(n) === sel ? 'sel' : ''}">${n}</button>`;
+  const btn = (n, style = '') => `<button data-sp="${n}" class="${String(n) === sel ? 'sel' : ''}" style="${style}">${n}</button>`;
   if (settings.scene === 'open') {
-    // 無網格：前六後六交叉（上排偶數 12→2，下排奇數 11→1）
-    // 交錯排列：用 12 欄、每顆佔 2 欄，下排往右錯開 1 欄
+    // 無網格：前六後六交叉（上排偶數 12→2＝後排，下排奇數 11→1＝前排）
     grid.style.gridTemplateColumns = 'repeat(13, 1fr)';
-    grid.innerHTML = [12, 10, 8, 6, 4, 2].map((n, i) => btn(n).replace('<button', `<button style="grid-row:1;grid-column:${i * 2 + 1} / span 2"`)).join('')
-      + [11, 9, 7, 5, 3, 1].map((n, i) => btn(n).replace('<button', `<button style="grid-row:2;grid-column:${i * 2 + 2} / span 2"`)).join('');
-    $('spindleHint').textContent = '上排：偶數錘位　下排：奇數錘位（前六後六交叉）';
+    grid.innerHTML = [12, 10, 8, 6, 4, 2].map((n, i) => btn(n, `grid-row:1;grid-column:${i * 2 + 1} / span 2`)).join('')
+      + [11, 9, 7, 5, 3, 1].map((n, i) => btn(n, `grid-row:2;grid-column:${i * 2 + 2} / span 2`)).join('');
+    $('spindleHint').textContent = '上排偶數＝後排　下排奇數＝前排（靠操作人員）';
   } else {
     grid.style.gridTemplateColumns = 'repeat(4, 1fr)';
-    grid.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map(btn).join('');
+    grid.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => btn(n)).join('');
     $('spindleHint').textContent = '有網格：各錘平行排列';
   }
 }
@@ -1042,37 +1183,31 @@ let thumbURLs = [];
 async function refreshAll() {
   const recs = await DB.allRecords(); recordsCache = recs;
   const pending = recs.filter((r) => !r.uploaded), up = recs.filter((r) => r.uploaded);
-  $('cntPending').textContent = pending.length;
-  $('cntUploaded').textContent = up.length;
+  $('cntPending').textContent = pending.length; $('cntUploaded').textContent = up.length;
   $('usedMB').textContent = (recs.reduce((s, r) => s + (r.bytes || 0), 0) / 1048576).toFixed(1);
   if (isIOS && !isStandalone()) {
     $('tabWarn').classList.remove('hidden');
     $('tabWarnCnt').innerHTML = recs.length ? `<br>此分頁內有 <b>${recs.length}</b> 筆資料，請先按「📦 匯出 ZIP」備份。` : '';
   }
-  $('ruleVer').textContent = `｜基準 ${CFG.version}｜${APP_VERSION}`;
+  $('ruleVer').textContent = `｜共 ${recs.length} 筆｜基準 ${CFG.version}｜${APP_VERSION}`;
   thumbURLs.forEach((u) => URL.revokeObjectURL(u)); thumbURLs = [];
   const list = $('recList'); list.innerHTML = '';
   if (!recs.length) { list.innerHTML = '<div class="muted">尚無紀錄</div>'; return; }
-  for (const r of recs.slice(0, 30)) {
+  for (const r of recs.slice(0, 20)) {
     const div = document.createElement('div'); div.className = 'rec';
     const im = await DB.getImages(r.id);
     const url = im.blob ? URL.createObjectURL(im.blob) : ''; if (url) thumbURLs.push(url);
     const head = r.mode === 'fuzz'
       ? `<span class="tag md">毛絲</span><b>${r.fuzz}</b>`
-      : `<b>${r.core}芯</b>・${r.section} <span class="tag ${r.status === 'OK' ? 'ok' : 'ng'}">${r.status}</span>`
-        + `<span class="tag pd">${r.dotSharp ?? '-'}點${r.estSpec ? '→' + r.estSpec : ''}</span>`;
+      : `<b>${r.core}芯</b>・${r.section} <span class="tag ${r.status === 'OK' ? 'ok' : 'ng'}">${r.status}</span><span class="tag pd">${r.dotSharp ?? '-'}點</span>`;
     div.innerHTML = `<img src="${url}" alt="">
-      <div class="meta"><div>${head}
-        <span class="tag ${r.uploaded ? 'up' : 'pd'}">${r.uploaded ? '已上傳' : '待上傳'}</span></div>
-        <div class="t">${r.localTime.replace('_', ' ')}　${r.scene ? SCENE_TXT[r.scene] + '・' : ''}錘${r.spindle || '-'}${r.view && r.view !== '清楚' ? '・' + r.view : ''}${r.note ? '｜' + r.note : ''}</div></div>
+      <div class="meta"><div>${head} <span class="tag ${r.uploaded ? 'up' : 'pd'}">${r.uploaded ? '已上傳' : '待上傳'}</span></div>
+        <div class="t">${r.localTime.replace('_', ' ')}　${r.scene ? SCENE_TXT[r.scene] + '・' : ''}錘${r.spindle || '-'}${r.zoom > 1 ? '・' + r.zoom + 'x' : ''}${r.source === 'system' ? '・系統相機' : ''}${r.note ? '｜' + r.note : ''}</div></div>
       <button class="del" data-id="${r.id}" aria-label="刪除">🗑</button>`;
     list.appendChild(div);
   }
 }
-function updateNet() {
-  const on = navigator.onLine;
-  $('netDot').className = 'dot ' + (on ? 'on' : 'off'); $('netText').textContent = on ? '連線' : '離線';
-}
+function updateNet() { const on = navigator.onLine; $('netDot').className = 'dot ' + (on ? 'on' : 'off'); $('netText').textContent = on ? '連線' : '離線'; }
 
 /* =====================================================================
  * 內網 API
@@ -1142,6 +1277,7 @@ async function testConn() {
   finally { settings.server = keep; }
 }
 
+
 /* =====================================================================
  * ZIP 匯出
  * ===================================================================== */
@@ -1156,13 +1292,14 @@ const CSV_COLS = [
   ['場景', (r) => SCENE_TXT[r.scene] || ''], ['錘位', 'spindle'], ['光源', (r) => LIGHT_TXT[r.light] || ''],
   ['機台', 'machine'], ['人員', 'operator'], ['芯數', 'core'], ['斷面', 'section'], ['狀態', 'status'],
   ['畫面狀況', 'view'], ['毛絲', 'fuzz'], ['備註', 'note'],
+  ['來源', (r) => (r.source === 'system' ? '系統相機' : '即時')], ['鏡頭', 'lens'], ['倍率', 'zoom'], ['快拍', (r) => (r.quick ? 'Y' : '')],
+  ['點選目標', (r) => (r.selected ? 'Y' : '')],
   ['目標亮點', 'dotSharp'], ['失焦亮點', 'dotBlur'], ['全部亮點', 'dotTotal'], ['亮點群數', 'clusters'],
-  ['推估芯數', 'estSpec'], ['推估信心', 'estConf'], ['校正係數', 'calibK'], ['學習筆數', 'calibN'],
-  ['目標寬比', 'tWidth'], ['目標高比', 'tHeight'], ['目標中心X', 'tCx'], ['目標中心Y', 'tCy'],
-  ['桿子遮擋', (r) => (r.rodHit ? 'Y' : '')], ['提醒等級', 'guideLevel'], ['提醒內容', 'guideMsgs'],
+  ['參考推估', 'estSpec'], ['目標寬比', 'tWidth'], ['目標高比', 'tHeight'], ['目標中心X', 'tCx'], ['目標中心Y', 'tCy'],
+  ['桿子遮擋', (r) => (r.rodHit ? 'Y' : '')], ['提醒內容', 'guideMsgs'],
   ['左右歪斜', 'tiltRoll'], ['前後仰俯', 'tiltPitch'], ['清晰度', 'sharp'], ['平均亮度', 'meanBright'],
-  ['影像寬', 'imgW'], ['影像高', 'imgH'], ['自動拍', (r) => (r.auto ? 'Y' : '')], ['全幅原圖', (r) => (r.hasFull ? 'Y' : '')],
-  ['已上傳', (r) => (r.uploaded ? 'Y' : '')], ['基準版本', 'ruleVersion'], ['App版本', 'appVersion']
+  ['裁切寬', 'imgW'], ['裁切高', 'imgH'], ['畫面寬', 'srcW'], ['畫面高', 'srcH'], ['自動拍', (r) => (r.auto ? 'Y' : '')],
+  ['畫面圖', (r) => (r.hasFull ? 'Y' : '')], ['已上傳', (r) => (r.uploaded ? 'Y' : '')], ['基準版本', 'ruleVersion'], ['App版本', 'appVersion']
 ];
 function csvEscape(v) { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 let zipBlob = null, zipName = '';
@@ -1199,83 +1336,127 @@ async function shareZip() {
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 3000);
   $('zipSheet').classList.add('hidden');
 }
-async function clearUploaded() {
-  const up = (await DB.allRecords()).filter((r) => r.uploaded);
-  if (!up.length) return toast('沒有已上傳的資料可清除');
-  if (!confirm(`確定清除 ${up.length} 筆「已上傳」資料？（待上傳的不會被刪）`)) return;
-  await DB.remove(up.map((r) => r.id)); toast(`已清除 ${up.length} 筆`); refreshAll();
-}
 
 /* =====================================================================
  * 設定頁
  * ===================================================================== */
 async function openSettings() {
   $('setServer').value = settings.server; $('setMachine').value = settings.machine; $('setOperator').value = settings.operator;
-  $('setRes').value = settings.res; $('setAuto').checked = settings.autoCapture; $('setFull').checked = settings.saveFull;
+  $('setRes').value = settings.res; $('setAuto').checked = settings.autoCapture; $('setFull').checked = settings.saveFull; $('setQuick').checked = settings.quick;
   $('connResult').textContent = ''; $('motionResult').textContent = Tilt.enabled ? '✅ 已啟用' : '';
   await fillCameraList();
   $('cfgView').textContent = JSON.stringify(CFG, null, 2);
   let persist = '不支援';
   try { if (navigator.storage && navigator.storage.persisted) persist = (await navigator.storage.persisted()) ? '✅ 已啟用' : '⚠ 未啟用'; } catch {}
   let quota = ''; try { const e = await navigator.storage.estimate(); quota = `${(e.usage / 1048576).toFixed(1)} / ${(e.quota / 1048576).toFixed(0)} MB`; } catch {}
-  const v = $('video'); const calO = calibFactor('open'), calM = calibFactor('mesh');
-  $('sysInfo').innerHTML = `程式版本：${APP_VERSION}<br>判斷引擎：亮點計數（非 AI）<br>
-    學習狀態：無網格 ${calO.learned ? `已學習 ${calO.n} 筆（係數 ${calO.k.toFixed(2)}）` : `${calO.n}/${CFG.learnMin} 筆`}；有網格 ${calM.learned ? `已學習 ${calM.n} 筆（係數 ${calM.k.toFixed(2)}）` : `${calM.n}/${CFG.learnMin} 筆`}<br>
+  const v = $('video'), fm = (Cam.caps.focusMode || []).join('/');
+  $('sysInfo').innerHTML = `程式版本：${APP_VERSION}<br>判斷引擎：亮點計數 v2（非 AI）；自動學習：${CFG.learnEnabled ? '開' : '暫停（由中心校正）'}<br>
     持久儲存：${persist}　儲存：${quota}<br>
-    相機：${v.videoWidth}×${v.videoHeight}　補光燈：${Cam.torchSupported ? '支援' : '不支援'}　水平儀：${Tilt.enabled ? '啟用' : '未啟用'}<br>
+    相機：${v.videoWidth}×${v.videoHeight}｜${Cam.label || '-'}<br>
+    補光燈：${Cam.torchSupported ? '支援' : '不支援'}　硬體變焦：${Cam.hwZoom ? `支援（最大 ${Cam.caps.zoom.max}x）` : '不支援（用數位放大）'}<br>
+    點擊對焦：${Cam.caps.pointsOfInterest || fm.includes('single-shot') ? '支援' : '不支援'}${fm ? `（${fm}）` : ''}　水平儀：${Tilt.enabled ? '啟用' : '未啟用'}<br>
     安裝狀態：${isStandalone() ? '✅ 主畫面 App' : '瀏覽器分頁'}`;
   $('settingsSheet').classList.remove('hidden');
 }
 async function saveSettingsUI() {
   const camChanged = settings.cameraId !== $('setCamera').value || settings.res !== $('setRes').value;
   Object.assign(settings, { server: $('setServer').value.trim(), machine: $('setMachine').value.trim(), operator: $('setOperator').value.trim(),
-    cameraId: $('setCamera').value, res: $('setRes').value, autoCapture: $('setAuto').checked, saveFull: $('setFull').checked });
+    cameraId: $('setCamera').value, res: $('setRes').value, autoCapture: $('setAuto').checked, saveFull: $('setFull').checked, quick: $('setQuick').checked });
   saveSettings(); $('settingsSheet').classList.add('hidden'); renderCond(); toast('設定已儲存');
-  if (camChanged) await Cam.start();
+  if (camChanged) await Cam.start(); else resumeVideo();
+}
+
+/* =====================================================================
+ * 拍照流程
+ * ===================================================================== */
+async function handleCapture(cap) {
+  cap.time = Date.now();
+  if (navigator.vibrate) navigator.vibrate(50);
+  if (settings.quick) await quickSave(cap); else openLabelSheet(cap);
+}
+async function doCapture(auto = false) {
+  if (capturing) return;
+  if (settings.quick && settings.mode === 'count' && !settings.core) { toast('快拍模式請先在上方「答案」選芯數', true, 3000); $('coreSheet').classList.remove('hidden'); return; }
+  capturing = true; const btn = $('btnShoot'); btn.disabled = true; btn.textContent = auto ? '🤖 自動拍照中…' : '📸 拍照中…';
+  try { const cap = await captureLive(); cap.auto = auto; await handleCapture(cap); }
+  catch (e) { toast('拍照失敗：' + e.message, true); }
+  finally { capturing = false; btn.disabled = false; renderCond(); resumeVideo(); }
 }
 
 /* =====================================================================
  * 事件與啟動
  * ===================================================================== */
-async function doCapture(auto = false) {
-  if (capturing) return;
-  capturing = true; const btn = $('btnShoot'); btn.disabled = true; btn.textContent = auto ? '🤖 自動拍照中…' : '📸 連拍中…';
-  try {
-    const cap = await captureBest(); cap.time = Date.now(); cap.auto = auto;
-    const ana = analyzeCapture(cap);
-    if (navigator.vibrate) navigator.vibrate(60);
-    openLabelSheet(cap, ana);
-  } catch (e) { toast('拍照失敗：' + e.message, true); }
-  finally { capturing = false; btn.disabled = false; renderCond(); }
-}
 let tabConfirmed = false, motionAsked = false;
 function bind() {
   $('btnShoot').onclick = async () => {
     if (isIOS && !isStandalone() && !tabConfirmed) {
-      if (!confirm('目前在 Safari 分頁，資料不會出現在主畫面 App。\n確定仍要在這裡拍？')) return;
+      if (!(await askConfirm('目前在 Safari 分頁，資料不會出現在主畫面 App。確定仍要在這裡拍？', '仍要拍'))) return;
       tabConfirmed = true;
     }
-    if (!motionAsked && !Tilt.enabled) { motionAsked = true; enableMotion(true); } // iOS 需使用者點擊才可要求權限
+    if (!motionAsked && !Tilt.enabled) { motionAsked = true; enableMotion(true); }
     doCapture(false);
   };
   $('btnTorch').onclick = () => Cam.toggleTorch();
+  $('btnZoom').onclick = async () => { const zs = [1, 2, 3]; settings.zoom = zs[(zs.indexOf(settings.zoom || 1) + 1) % zs.length]; saveSettings(); await Cam.applyZoom(); renderCond(); };
+  $('btnLens').onclick = () => nextLens();
   $('btnAuto').onclick = () => { settings.autoCapture = !settings.autoCapture; saveSettings(); renderCond();
-    toast(settings.autoCapture ? '🤖 自動拍照：開（全部變綠 0.6 秒自動拍）' : '自動拍照：關'); };
-  $('btnCamRestart').onclick = () => Cam.start();
+    toast(settings.autoCapture ? '🤖 自動拍照：開（鎖定目標穩定 0.7 秒自動拍）' : '自動拍照：關'); };
+  $('btnSysCam').onclick = () => {
+    if (settings.quick && settings.mode === 'count' && !settings.core) { toast('快拍模式請先選芯數', true); $('coreSheet').classList.remove('hidden'); return; }
+    $('sysCamInput').value = ''; $('sysCamInput').click();
+  };
+  $('sysCamInput').onchange = async (e) => {
+    const f = e.target.files && e.target.files[0]; resumeVideo(); if (!f) return;
+    busy(true, '分析照片中…');
+    try { const cap = await captureFromFile(f); await handleCapture(cap); }
+    catch (err) { toast('照片讀取失敗：' + err.message, true); } finally { busy(false); resumeVideo(); }
+  };
+  // 點畫面：選定目標錘（根數模式）＋ 對焦（Android 支援時）
+  $('overlay').addEventListener('click', async (e) => {
+    const rect = $('overlay').getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width, ny = (e.clientY - rect.top) / rect.height;
+    if (settings.mode === 'count') { selPt = { x: nx, y: ny }; okHist = []; }
+    const M = viewMap(); // 換算成影片座標再對焦
+    const fx = (M.sx + nx * M.sw) / M.vw, fy = (M.sy + ny * M.sh) / M.vh;
+    const f = await Cam.focusAt(fx, fy);
+    if (settings.mode === 'count') toast(f ? '🎯 已選定目標並對焦' : '🎯 已選定目標（長按可取消）', false, 1500);
+  });
+  $('overlay').addEventListener('contextmenu', (e) => { e.preventDefault(); selPt = null; toast('已取消選定，改用畫面中心'); });
+  let pressTimer = null;
+  $('overlay').addEventListener('touchstart', () => { pressTimer = setTimeout(() => { selPt = null; toast('已取消選定，改用畫面中心'); }, 700); }, { passive: true });
+  $('overlay').addEventListener('touchend', () => clearTimeout(pressTimer));
 
-  document.querySelectorAll('.mode-btn').forEach((b) => b.onclick = () => { settings.mode = b.dataset.mode; saveSettings(); live = null; renderCond(); });
+  $('btnQuickNG').onclick = async () => {
+    if (!lastQuick) return; lastQuick.status = 'NG'; await DB.updateRecords([lastQuick]);
+    $('quickText').textContent = $('quickText').textContent.replace('✅ 已存', '🔴 已改 NG'); refreshAll();
+  };
+  $('btnQuickDel').onclick = async () => {
+    if (!lastQuick) return; await DB.remove([lastQuick.id]); lastQuick = null;
+    $('quickBar').classList.add('hidden'); toast('已刪除上一張'); refreshAll(); resumeVideo();
+  };
+
+  document.querySelectorAll('.mode-btn').forEach((b) => b.onclick = () => { settings.mode = b.dataset.mode; saveSettings(); live = null; selPt = null; renderCond(); });
   document.querySelectorAll('#condBar .seg').forEach((seg) => seg.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     settings[seg.dataset.cond] = b.dataset.v; saveSettings(); renderCond();
-    if (seg.dataset.cond === 'light' && b.dataset.v === 'torch' && Cam.torchSupported && !Cam.torchOn) Cam.toggleTorch();
+    if (seg.dataset.cond === 'light' && Cam.torchSupported) Cam.setTorch(b.dataset.v === 'torch');
   }));
+  $('btnCore').onclick = () => {
+    $('coreGrid').querySelectorAll('button').forEach((b) => b.classList.toggle('sel', b.dataset.v === settings.core));
+    $('coreSheet').classList.remove('hidden');
+  };
+  $('coreGrid').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return; settings.core = b.dataset.v; saveSettings(); renderCond();
+    $('coreSheet').classList.add('hidden'); resumeVideo();
+  });
+  $('btnCoreClose').onclick = () => { $('coreSheet').classList.add('hidden'); resumeVideo(); };
   $('btnSpindle').onclick = () => { renderSpindleGrid(); $('spindleSheet').classList.remove('hidden'); };
   $('spindleGrid').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    settings.spindle = b.dataset.sp; saveSettings(); renderSpindleGrid(); renderCond();
+    settings.spindle = b.dataset.sp; saveSettings(); renderCond(); $('spindleSheet').classList.add('hidden'); resumeVideo();
   });
-  $('btnSpNone').onclick = () => { settings.spindle = ''; saveSettings(); renderCond(); $('spindleSheet').classList.add('hidden'); };
-  $('btnSpClose').onclick = () => $('spindleSheet').classList.add('hidden');
+  $('btnSpNone').onclick = () => { settings.spindle = ''; saveSettings(); renderCond(); $('spindleSheet').classList.add('hidden'); resumeVideo(); };
+  $('btnSpClose').onclick = () => { $('spindleSheet').classList.add('hidden'); resumeVideo(); };
 
   document.querySelectorAll('#labelSheet .btn-grid').forEach((grid) => grid.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b || !current) return;
@@ -1285,28 +1466,36 @@ function bind() {
   $('btnSave').onclick = saveCurrent;
 
   $('btnSync').onclick = syncConfig; $('btnUpload').onclick = uploadAll;
-  $('btnExport').onclick = exportZip; $('btnClear').onclick = clearUploaded;
-  $('btnZipShare').onclick = shareZip; $('btnZipClose').onclick = () => $('zipSheet').classList.add('hidden');
+  $('btnExport').onclick = exportZip;
+  $('btnClear').onclick = async () => {
+    const up = (await DB.allRecords()).filter((r) => r.uploaded);
+    if (!up.length) return toast('沒有已上傳的資料可清除');
+    if (!(await askConfirm(`確定清除 ${up.length} 筆「已上傳」資料？（待上傳的不會被刪）`, '清除', true))) return;
+    await DB.remove(up.map((r) => r.id)); toast(`已清除 ${up.length} 筆`); refreshAll();
+  };
+  $('btnZipShare').onclick = shareZip; $('btnZipClose').onclick = () => { $('zipSheet').classList.add('hidden'); resumeVideo(); };
 
   $('btnSettings').onclick = openSettings;
-  $('btnSetClose').onclick = () => $('settingsSheet').classList.add('hidden');
+  $('btnSetClose').onclick = () => { $('settingsSheet').classList.add('hidden'); resumeVideo(); };
   $('btnSetSave').onclick = saveSettingsUI;
   $('btnTestConn').onclick = testConn;
   $('btnMotion').onclick = () => enableMotion(false);
-  $('btnResetCfg').onclick = () => {
-    if (!confirm('還原為內建預設基準？')) return;
+  $('btnResetCfg').onclick = async () => {
+    if (!(await askConfirm('還原為內建預設基準？', '還原'))) return;
     localStorage.removeItem(LS_CONFIG); CFG = loadConfig(); renderCond(); refreshAll();
     $('cfgView').textContent = JSON.stringify(CFG, null, 2); toast('已還原預設基準');
   };
   $('recList').addEventListener('click', async (e) => {
     const b = e.target.closest('.del'); if (!b) return;
-    if (!confirm('刪除這筆紀錄？')) return;
+    if (!(await askConfirm('刪除這筆紀錄？', '刪除', true))) return;
     await DB.remove([b.dataset.id]); refreshAll();
   });
   window.addEventListener('online', updateNet); window.addEventListener('offline', updateNet);
   window.addEventListener('resize', drawOverlay);
+  window.addEventListener('focus', resumeVideo);
+  window.addEventListener('pageshow', resumeVideo);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { keepAwake(); if (!Cam.track || Cam.track.readyState === 'ended') Cam.start(); }
+    if (document.visibilityState === 'visible') { keepAwake(); if (!Cam.track || Cam.track.readyState === 'ended') Cam.start(); else resumeVideo(); }
   });
 }
 function registerSW() {
@@ -1323,15 +1512,17 @@ function registerSW() {
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded) { reloaded = true; location.reload(); } });
 }
+
 async function main() {
-  bind(); updateNet(); registerSW(); renderCond();
+  bind(); updateNet(); registerSW();
   try { await DB.open(); } catch (e) { toast('本機資料庫無法開啟：' + e.message, true, 8000); }
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch {}
   if (localStorage.getItem('fi_motion') === '1' && !(typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission)) enableMotion(true);
   refreshAll();
   await Cam.start();
-  drawOverlay(); keepAwake();
-  liveTimer = setInterval(liveTick, 250);
+  renderCond(); keepAwake(); watchFrames();
+  setInterval(liveTick, 300);
+  setInterval(watchdog, 700);
 }
 main();
 
