@@ -1,7 +1,7 @@
 {
-  "name": "產線纖維巡檢",
-  "short_name": "纖維巡檢",
-  "description": "離線優先的產線纖維巡檢工具",
+  "name": "巡檢相機",
+  "short_name": "巡檢相機",
+  "description": "離線優先的巡檢相機工具",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
