@@ -210,6 +210,10 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
 .rec.picked { border-color: var(--ng); background: #2a1216; }
 .act-btn:disabled { opacity: .45; }
 
+/* ===== v1.4.2 ===== */
+#camTools { flex-wrap: wrap; gap: 4px; }
+#camTools .tool-btn { flex: 1 1 15%; font-size: 12px; padding: 8px 1px; }
+
 </style>
   <title>巡檢相機</title>
 </head>
@@ -275,6 +279,8 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
       <button id="btnTorch" class="tool-btn">🔦 補光</button>
       <button id="btnZoom" class="tool-btn">🔍 1x</button>
       <button id="btnLens" class="tool-btn">🔭 鏡頭</button>
+      <button id="btnBox" class="tool-btn">⬜ 中框</button>
+      <button id="btnDots" class="tool-btn">👁 點</button>
       <button id="btnAuto" class="tool-btn">🤖 自動</button>
       <button id="btnSysCam" class="tool-btn">📷 系統</button>
     </div>
@@ -485,7 +491,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   <script>
 /* =====================================================================
  * 巡檢相機 PWA — 主程式
- * 版本：v1.4.0
+ * 版本：v1.4.2
  *   - 中心十字對準 → 只數中心那一群亮點（不需手動選取）
  *   - 偵測引擎 v3：縱向帶通＋群內大小過濾＋排除桿子刻度；有網格用頻域（FFT）去網格
  *   - 先選「應有規格」→ 系統依點數範圍自動判定 符合／不符（範圍由中心校正後同步）
@@ -494,11 +500,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
  * ===================================================================== */
 'use strict';
 
-const APP_VERSION = 'v1.4.0';
+const APP_VERSION = 'v1.4.2';
 
 /* ---------- 預設比對基準（可由內網 /api/config 覆蓋） ---------- */
 const DEFAULT_CONFIG = {
-  version: 'default-v1.4',
+  version: 'default-v1.4.2',
   specs: [12, 24, 36, 48, 72, 96, 144],
   capture: {
     burst: 3,
@@ -513,12 +519,17 @@ const DEFAULT_CONFIG = {
     meshSigma: [2.5, 2.5, 9, 9],          // 有網格（去網格後）
     meshDog: 8, meshPct: 99.6, meshN: 1024, meshKeepLow: 0.03, meshPeak: 1.6, meshElong: 0,
     minArea: 10, rodAspect: 8, clusterEps: 0.03, minClusterDots: 8, sizeKeep: 0.3, mergeDist: 6,
-    centerTol: 0.12,                      // 中心十字附近多遠內要有亮點群（佔畫面寬）
+    centerTol: 0.5,                       // 只分析中心框，框內取最靠近中心的群
     multiScale: [1]
   },
-  guide: { minDots: 8, autoHoldMs: 700 },
+  guide: { minDots: 8, maxDots: 150, autoHoldMs: 700 },   // 超過 maxDots 視為擋板反光顆粒
+  roiBox: { S: [0.45, 0.25], M: [0.55, 0.30], L: [0.70, 0.38] },   // 中心框大小（佔畫面寬、高）
   ratio: { open: 2.2, mesh: 1.9 },        // 校正前參考：點數 × 比例 ≈ 根數
-  ranges: {}                              // 校正後：{ open: [{spec:72,min:26,max:44}, ...], mesh: [...] }
+  ranges: {                               // 判定範圍（依實拍統計，持續校正）
+    // v1.4.1 試用（2026-11-30 批次統計）；11～13 點為兩規格重疊區，不判定
+    mesh: [{ spec: 24, min: 6, max: 10, trial: true }, { spec: 36, min: 14, max: 20, trial: true }]
+  },
+  fuzzBurst: { frames: 3, gapMs: 350 }   // 毛絲：按一下自動連拍 3 張
 };
 
 /* ---------- 小工具 ---------- */
@@ -549,7 +560,7 @@ const LIGHT_TXT = { torch: '補光燈', flashlight: '手電筒', ambient: '環�
 const LS_SETTINGS = 'fi_settings', LS_CONFIG = 'fi_config';
 const SETTINGS_DEFAULT = {
   server: '', machine: '', operator: '', cameraId: '', res: '2160',
-  autoCapture: false, saveFull: true, quick: true, zoom: 2,
+  autoCapture: false, saveFull: true, quick: true, zoom: 2, roiSize: 'M', showDots: true,
   mode: 'count', scene: 'open', spindle: '', light: 'torch', core: '', section: '圓形'
 };
 function loadSettings() {
@@ -830,19 +841,29 @@ function detectDots(img, scene, kIn) {
   // 分析區域：有網格＝中心正方形（去網格需 2 的次方）；無網格＝整張
   let g = gAll, w = W, h = H, ox = 0, oy = 0;
   if (mesh) {
-    let N = 1; while (N * 2 <= Math.min(W, H, P.meshN)) N *= 2;
-    ox = Math.round((W - N) / 2); oy = Math.round((H - N) / 2); w = h = N;
-    const c = new Float32Array(N * N);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) c[y * N + x] = gAll[(y + oy) * W + x + ox];
-    g = demesh(c, N);
+    // 補到 2 的次方（最大 1024，超過則取中央）；補白處填平均亮度
+    const p2 = (v) => { let q = 1; while (q < v) q *= 2; return Math.min(q, P.meshN); };
+    const Nw = p2(W), Nh = p2(H);
+    const cw = Math.min(W, Nw), ch = Math.min(H, Nh);
+    ox = Math.round((W - cw) / 2); oy = Math.round((H - ch) / 2);
+    // 鏡像補邊（避免補白邊界在頻域產生假訊號）
+    const refl = (i, n) => { i %= 2 * n; return i < n ? i : 2 * n - 1 - i; };
+    const c = new Float32Array(Nw * Nh);
+    for (let y = 0; y < Nh; y++) { const sy = refl(y, ch) + oy; for (let x = 0; x < Nw; x++) c[y * Nw + x] = gAll[sy * W + refl(x, cw) + ox]; }
+    g = demesh(c, Nw, Nh); w = Nw; h = Nh;
+    // 只保留有效區域（補白區不偵測）
+    g._valid = [cw, ch];
   }
   const S = mesh ? P.meshSigma : P.openSigma;
   const a = gblur(g, w, h, S[0] * k, S[1] * k), b = gblur(g, w, h, S[2] * k, S[3] * k);
   const dog = new Float32Array(w * h); for (let i = 0; i < dog.length; i++) dog[i] = a[i] - b[i];
-  const T = mesh ? Math.max(P.meshDog, percentileOf(dog, P.meshPct)) : P.openDog;
+  let dogV = dog;
+  if (g._valid) { const [cw2, ch2] = g._valid; dogV = new Float32Array(cw2 * ch2); for (let y = 0; y < ch2; y++) dogV.set(dog.subarray(y * w, y * w + cw2), y * cw2); }
+  const T = mesh ? Math.max(P.meshDog, percentileOf(dogV, P.meshPct)) : P.openDog;
   const minG = mesh ? 0 : P.openMinG;
   const mask = new Uint8Array(w * h);
-  for (let i = 0; i < mask.length; i++) if (dog[i] > T && g[i] > minG) mask[i] = 1;
+  const vw = g._valid ? g._valid[0] : w, vh = g._valid ? g._valid[1] : h;
+  for (let y = 0; y < vh; y++) for (let x = 0; x < vw; x++) { const i = y * w + x; if (dog[i] > T && g[i] > minG) mask[i] = 1; }
   const comps = components(mask, w, h);
   const minA = Math.max(3, P.minArea * k * k);
   const rods = [], cand = [];
@@ -854,7 +875,7 @@ function detectDots(img, scene, kIn) {
   }
   const nearRod = (c) => rods.some((r) => c.x >= r.x0 - 6 * k && c.x <= r.x1 + 6 * k && c.y >= r.y0 - 20 && c.y <= r.y1 + 20);
   const pts = cand.filter((c) => !nearRod(c));
-  const eps = P.clusterEps * W, n = pts.length, par = pts.map((_, i) => i);
+  const eps = P.clusterEps * 1600 * k, n = pts.length, par = pts.map((_, i) => i); // 分群距離跟亮點尺度走（不受分析範圍大小影響）
   const find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
   const order = pts.map((_, i) => i).sort((p, q) => pts[p].x - pts[q].x);
   for (let s = 0; s < n; s++) {
@@ -889,6 +910,7 @@ function detectDots(img, scene, kIn) {
     if (dd < best || (dd === best && target && c.n > target.n)) { best = dd; target = c; }
   }
   if (target && best > P.centerTol * W) target = null;
+  if (target) { const m = 0.02 * W; target.edge = target.x0 < m || target.x1 > W - m || target.y0 < m || target.y1 > H - m; }
   if (target) target.isTarget = true;
   rods.forEach((r) => { r.x0 += ox; r.x1 += ox; r.y0 += oy; r.y1 += oy; });
   if (target) { // 目標群亮點大小一致度（真亮點大小接近；顆粒雜訊差異大）
@@ -911,17 +933,21 @@ function detectMultiScale(img, scene, kBase) {
 
 /* ---------- 點數 → 規格判定 ---------- */
 function judgeSpec(count, scene, expected) {
+  if (count > CFG.guide.maxDots) return { judge: '未判定', est: null, reason: '反光擋到目標' };
   if (!count || count < CFG.guide.minDots) return { judge: '未判定', est: null, reason: '亮點不清楚' };
   const R = (CFG.ranges && CFG.ranges[scene]) || [];
-  if (!R.length) { // 尚未校正：以點數 × 比例推估最接近的規格（僅參考）
+  const calibrated = R.some((r) => String(r.spec) === String(expected));
+  if (!R.length || !calibrated) { // 此場景／此規格尚未校正：只給參考
+    const hit = R.find((r) => count >= r.min && count <= r.max);
+    if (hit) return { judge: '未判定', est: hit.spec, reason: '此規格校正中' };
     const ratio = (CFG.ratio && CFG.ratio[scene]) || 2;
     let est = null, bd = 1e9;
     for (const s of CFG.specs) { const dd = Math.abs(Math.log(count * ratio / s)); if (dd < bd) { bd = dd; est = s; } }
     return { judge: '未判定', est, reason: '校正中' };
   }
   const hit = R.find((r) => count >= r.min && count <= r.max);
-  if (!hit) return { judge: '未判定', est: null, reason: '點數不在已知範圍' };
-  return { judge: String(hit.spec) === String(expected) ? '符合' : '不符', est: hit.spec, reason: '' };
+  if (!hit) return { judge: '未判定', est: null, reason: '介於規格之間' };
+  return { judge: String(hit.spec) === String(expected) ? '符合' : '不符', est: hit.spec, reason: hit.trial ? '試用範圍' : '' };
 }
 
 /* ---------- 有網格：頻域去網格（FFT 陷波濾波） ---------- */
@@ -945,43 +971,42 @@ function fft1d(re, im, inv) {
   }
   if (inv) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
 }
-function fft2d(re, im, N, inv) {
-  const r = new Float64Array(N), m = new Float64Array(N);
-  for (let y = 0; y < N; y++) {
-    const o = y * N; for (let x = 0; x < N; x++) { r[x] = re[o + x]; m[x] = im[o + x]; }
-    fft1d(r, m, inv); for (let x = 0; x < N; x++) { re[o + x] = r[x]; im[o + x] = m[x]; }
+function fft2d(re, im, Nw, Nh, inv) {
+  let r = new Float64Array(Nw), m = new Float64Array(Nw);
+  for (let y = 0; y < Nh; y++) {
+    const o = y * Nw; for (let x = 0; x < Nw; x++) { r[x] = re[o + x]; m[x] = im[o + x]; }
+    fft1d(r, m, inv); for (let x = 0; x < Nw; x++) { re[o + x] = r[x]; im[o + x] = m[x]; }
   }
-  for (let x = 0; x < N; x++) {
-    for (let y = 0; y < N; y++) { r[y] = re[y * N + x]; m[y] = im[y * N + x]; }
-    fft1d(r, m, inv); for (let y = 0; y < N; y++) { re[y * N + x] = r[y]; im[y * N + x] = m[y]; }
+  r = new Float64Array(Nh); m = new Float64Array(Nh);
+  for (let x = 0; x < Nw; x++) {
+    for (let y = 0; y < Nh; y++) { r[y] = re[y * Nw + x]; m[y] = im[y * Nw + x]; }
+    fft1d(r, m, inv); for (let y = 0; y < Nh; y++) { re[y * Nw + x] = r[y]; im[y * Nw + x] = m[y]; }
   }
 }
-/* 在 N×N 灰階影像上去除週期性網格；回傳 Float32Array */
-function demesh(g, N) {
-  const re = new Float64Array(N * N), im = new Float64Array(N * N);
-  let mean = 0; for (let i = 0; i < g.length; i++) mean += g[i]; mean /= g.length;
-  for (let i = 0; i < g.length; i++) re[i] = g[i] - mean;
-  fft2d(re, im, N, false);
-  const L = new Float32Array(N * N);
-  for (let i = 0; i < L.length; i++) L[i] = Math.log1p(Math.hypot(re[i], im[i]));
-  const bg = boxPass(boxPass(L, N, N, 7, true), N, N, 7, false);
-  const P = CFG.dots, rmin = N * P.meshKeepLow;
-  const kill = new Uint8Array(N * N);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const i = y * N + x;
-    const fy = y < N / 2 ? y : y - N, fx = x < N / 2 ? x : x - N; // 未 shift 的頻率座標
-    if (Math.hypot(fx, fy) > rmin && L[i] - bg[i] > P.meshPeak) kill[i] = 1;
+/* 去除週期性網格：g 為 Nw×Nh（2 的次方）灰階影像；回傳 Float32Array */
+function demesh(g, Nw, Nh) {
+  const n = Nw * Nh, re = new Float64Array(n), im = new Float64Array(n);
+  let mean = 0; for (let i = 0; i < n; i++) mean += g[i]; mean /= n;
+  for (let i = 0; i < n; i++) re[i] = g[i] - mean;
+  fft2d(re, im, Nw, Nh, false);
+  const L = new Float32Array(n);
+  for (let i = 0; i < n; i++) L[i] = Math.log1p(Math.hypot(re[i], im[i]));
+  const bg = boxPass(boxPass(L, Nw, Nh, 7, true), Nw, Nh, 7, false);
+  const P = CFG.dots, kill = new Uint8Array(n);
+  for (let y = 0; y < Nh; y++) for (let x = 0; x < Nw; x++) {
+    const i = y * Nw + x;
+    const fy = (y < Nh / 2 ? y : y - Nh) / Nh, fx = (x < Nw / 2 ? x : x - Nw) / Nw; // 正規化頻率
+    if (Math.hypot(fx, fy) > P.meshKeepLow && L[i] - bg[i] > P.meshPeak) kill[i] = 1;
   }
-  const R = 3; // 擴張陷波範圍
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (kill[y * N + x] === 1) {
+  const R = 3;
+  for (let y = 0; y < Nh; y++) for (let x = 0; x < Nw; x++) if (kill[y * Nw + x] === 1) {
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
-      const yy = (y + dy + N) % N, xx = (x + dx + N) % N; const j = yy * N + xx;
-      if (!kill[j]) kill[j] = 2;
+      const j = ((y + dy + Nh) % Nh) * Nw + ((x + dx + Nw) % Nw); if (!kill[j]) kill[j] = 2;
     }
   }
-  for (let i = 0; i < kill.length; i++) if (kill[i]) { re[i] = 0; im[i] = 0; }
-  fft2d(re, im, N, true);
-  const out = new Float32Array(N * N); for (let i = 0; i < out.length; i++) out[i] = re[i] + mean;
+  for (let i = 0; i < n; i++) if (kill[i]) { re[i] = 0; im[i] = 0; }
+  fft2d(re, im, Nw, Nh, true);
+  const out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = re[i] + mean;
   return out;
 }
 
@@ -992,25 +1017,31 @@ const proc = document.createElement('canvas');
 const pctx = proc.getContext('2d', { willReadFrequently: true });
 let live = null, okSince = 0, capturing = false, okHist = [];
 
+function roiFrac() { return CFG.roiBox[settings.roiSize] || CFG.roiBox.M; }
 function liveTick() {
   if (capturing || !$('labelSheet').classList.contains('hidden') || !$('recSheet').classList.contains('hidden') || document.hidden) return;
   const v = $('video'); if (!v.videoWidth) return;
-  if (settings.mode !== 'count') { live = null; drawOverlay(); $('guideMsg').textContent = '🔍 毛絲模式：對準絲線後拍照'; $('guideMsg').className = ''; $('liveInfo').textContent = ''; return; }
-  const M = viewMap();
-  const pw = CFG.dots.liveW, ph = Math.round(pw * M.sh / M.sw);
+  if (settings.mode !== 'count') { live = null; drawOverlay(); $('guideMsg').textContent = '🔍 毛絲模式：對準絲線後拍照（自動連拍 3 張）'; $('guideMsg').className = ''; $('liveInfo').textContent = ''; return; }
+  const M = viewMap(), [fw, fh] = roiFrac();
+  // 中心框（影片座標）→ 只把框內畫到分析畫布；比例與整個畫面 liveW 寬時相同
+  const bx = M.sx + M.sw * (1 - fw) / 2, by = M.sy + M.sh * (1 - fh) / 2, bw = M.sw * fw, bh = M.sh * fh;
+  const scale = CFG.dots.liveW / M.sw, pw = Math.round(bw * scale), ph = Math.round(bh * scale);
   if (proc.width !== pw || proc.height !== ph) { proc.width = pw; proc.height = ph; }
-  pctx.drawImage(v, M.sx, M.sy, M.sw, M.sh, 0, 0, pw, ph);
-  const res = detectDots(pctx.getImageData(0, 0, pw, ph), settings.scene, pw * (settings.zoom || 1) / 3200);
-  const t = res.target, ok = !!(t && t.n >= CFG.guide.minDots);
+  pctx.drawImage(v, bx, by, bw, bh, 0, 0, pw, ph);
+  const res = detectDots(pctx.getImageData(0, 0, pw, ph), settings.scene, CFG.dots.liveW * (settings.zoom || 1) / 3200);
+  const t = res.target, glare = !!(t && t.n > CFG.guide.maxDots);
+  const ok = !!(t && t.n >= CFG.guide.minDots && !glare);
   okHist.push(ok); if (okHist.length > 4) okHist.shift();
   const stableOk = okHist.filter(Boolean).length >= 3;
-  live = { res, stableOk };
+  live = { res, stableOk, glare };
   drawOverlay();
   const gm = $('guideMsg');
-  gm.textContent = stableOk ? '🟢 中心有清楚亮點，可以拍' : '🔴 中心找不到清楚亮點：調整角度／距離，或補光';
-  gm.className = stableOk ? 'ok' : 'bad';
-  $('liveInfo').textContent = t ? `即時約 ${t.n} 點（拍照後以高解析度重新計算）` : '';
-  if (settings.autoCapture && stableOk) {
+  gm.textContent = glare ? '🔆 反光擋到目標：手機稍微左右側一點'
+    : stableOk ? (t.edge ? '🟡 目標碰到框邊：退後一點或縮小倍率' : '🟢 框內有清楚亮點，可以拍')
+    : '🔴 框內找不到清楚亮點：把亮點群移進框內，或調整角度／補光';
+  gm.className = glare ? 'bad' : stableOk ? (t.edge ? '' : 'ok') : 'bad';
+  $('liveInfo').textContent = t && !glare ? `框內約 ${t.n} 點（拍照後以高解析度重新計算）` : '';
+  if (settings.autoCapture && stableOk && !t.edge) {
     if (!okSince) okSince = performance.now();
     else if (performance.now() - okSince > CFG.guide.autoHoldMs) { okSince = 0; doCapture(true); }
   } else okSince = 0;
@@ -1025,15 +1056,17 @@ function drawOverlay() {
     const s = Math.min(W, H) * 0.8; g.strokeStyle = '#29b6f6'; g.lineWidth = 3; g.strokeRect((W - s) / 2, (H - s) / 2, s, s);
     return;
   }
-  const col = live && live.stableOk ? '#00e676' : '#ff1744';
-  // 中心十字（大）與中心區範圍
-  g.strokeStyle = col; g.lineWidth = 2;
-  g.beginPath(); g.moveTo(W / 2 - 26, H / 2); g.lineTo(W / 2 + 26, H / 2); g.moveTo(W / 2, H / 2 - 26); g.lineTo(W / 2, H / 2 + 26); g.stroke();
-  const r = CFG.dots.centerTol * W; g.setLineDash([6, 6]); g.lineWidth = 1.5;
-  g.beginPath(); g.arc(W / 2, H / 2, r, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
-  if (!live || !live.res.target) return;
-  const R = live.res, kx = W / R.w, ky = H / R.h, t = R.target;
-  for (const d of t.dots) { g.beginPath(); g.arc(d.x * kx, d.y * ky, 3, 0, Math.PI * 2); g.strokeStyle = '#00e676'; g.lineWidth = 2; g.stroke(); }
+  const [fw, fh] = roiFrac(), bw = W * fw, bh = H * fh, bx = (W - bw) / 2, by = (H - bh) / 2;
+  const col = !live ? '#ff1744' : live.glare ? '#ff1744' : live.stableOk ? (live.res.target && live.res.target.edge ? '#ffb300' : '#00e676') : '#ff1744';
+  // 框外調暗，讓視線集中在框內
+  g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.rect(0, 0, W, H); g.rect(bx + bw, by, -bw, bh); g.fill('evenodd');
+  g.strokeStyle = col; g.lineWidth = 3; g.strokeRect(bx, by, bw, bh);
+  g.lineWidth = 1.5; g.beginPath(); g.moveTo(W / 2 - 14, H / 2); g.lineTo(W / 2 + 14, H / 2); g.moveTo(W / 2, H / 2 - 14); g.lineTo(W / 2, H / 2 + 14); g.stroke();
+  if (!live || !live.res.target || live.glare || !settings.showDots) return;
+  // 只畫框內目標群的點：小、半透明
+  const R = live.res, kx = bw / R.w, ky = bh / R.h;
+  g.strokeStyle = 'rgba(0,230,118,0.75)'; g.lineWidth = 1.5;
+  for (const d of R.target.dots) { g.beginPath(); g.arc(bx + d.x * kx, by + d.y * ky, 2.5, 0, Math.PI * 2); g.stroke(); }
 }
 
 /* =====================================================================
@@ -1058,27 +1091,25 @@ async function buildCapture(src, meta) {
     cc.getContext('2d').drawImage(src, ox, oy, s, s, 0, 0, o, o);
     out.blob = await toBlob(cc, C.fuzzQuality); out.outW = o; out.outH = o; out.ana = null;
   } else {
-    // 分析整個可見畫面（1600 寬），只取中心十字所在的亮點群
-    const pw = Math.min(CFG.dots.capW, src.width), ph = Math.round(pw * src.height / src.width);
+    // 只分析中心框（與即時畫面相同的框）；亮點尺度以「整個畫面 1600 寬」為基準
+    const [fw, fh] = roiFrac();
+    const bx0 = Math.round(src.width * (1 - fw) / 2), by0 = Math.round(src.height * (1 - fh) / 2);
+    const bw0 = Math.round(src.width * fw), bh0 = Math.round(src.height * fh);
+    const fullW = Math.min(CFG.dots.capW, src.width), sc0 = fullW / src.width;
+    const pw = Math.round(bw0 * sc0), ph = Math.round(bh0 * sc0);
     const ac = document.createElement('canvas'); ac.width = pw; ac.height = ph;
-    const actx = ac.getContext('2d', { willReadFrequently: true }); actx.drawImage(src, 0, 0, pw, ph);
-    // 亮點尺度：分析寬度 × 倍率（2 倍、1600 寬 = 1）；系統相機由原始照片尺寸推測倍率
-    const res = detectDots(actx.getImageData(0, 0, pw, ph), settings.scene, pw * (meta.zoom || 1) / 3200);
+    const actx = ac.getContext('2d', { willReadFrequently: true }); actx.drawImage(src, bx0, by0, bw0, bh0, 0, 0, pw, ph);
+    const res = detectDots(actx.getImageData(0, 0, pw, ph), settings.scene, fullW * (meta.zoom || 1) / 3200);
     const t = res.target, cnt = t ? t.n : 0;
     const J = judgeSpec(cnt, settings.scene, settings.core);
-    // 中心區裁切（原始解析度）：以目標群為準四周留邊；沒有目標＝畫面中央
-    const k = src.width / pw;
-    let cx0, cy0, cw, ch;
-    if (t) {
-      const bw = (t.x1 - t.x0) * k, bh = (t.y1 - t.y0) * k, padX = Math.max(bw * 0.35, 80), padY = Math.max(bh * 0.6, 80);
-      cx0 = Math.max(0, t.x0 * k - padX); cy0 = Math.max(0, t.y0 * k - padY);
-      cw = Math.min(src.width - cx0, bw + padX * 2); ch = Math.min(src.height - cy0, bh + padY * 2);
-    } else { cw = src.width * 0.7; ch = src.height * 0.4; cx0 = (src.width - cw) / 2; cy0 = (src.height - ch) / 2; }
-    const sc = Math.min(1, C.cropMax / Math.max(cw, ch));
-    const cc = document.createElement('canvas'); cc.width = Math.round(cw * sc); cc.height = Math.round(ch * sc);
-    cc.getContext('2d').drawImage(src, cx0, cy0, cw, ch, 0, 0, cc.width, cc.height);
+    if (t && t.edge && J.judge !== '未判定') J.reason = (J.reason ? J.reason + '、' : '') + '目標碰到框邊';
+    // 儲存中心框原圖（原始解析度，最大 2000）
+    const k = bw0 / pw;
+    const cs = Math.min(1, C.cropMax / Math.max(bw0, bh0));
+    const cc = document.createElement('canvas'); cc.width = Math.round(bw0 * cs); cc.height = Math.round(bh0 * cs);
+    cc.getContext('2d').drawImage(src, bx0, by0, bw0, bh0, 0, 0, cc.width, cc.height);
     out.blob = await toBlob(cc, C.cropQuality); out.outW = cc.width; out.outH = cc.height;
-    out.cropRect = [cx0, cy0, cw, ch].map(Math.round);
+    out.cropRect = [bx0, by0, bw0, bh0];
     out.ana = {
       engine: 'dots-v3', res, judge: J,
       feat: {
@@ -1087,11 +1118,12 @@ async function buildCapture(src, meta) {
         tCx: t ? +(t.cx / res.w).toFixed(3) : 0, tCy: t ? +(t.cy / res.h).toFixed(3) : 0,
         rods: res.rods.length, meanBright: +res.meanBright.toFixed(1),
         expected: settings.core || '', judge: J.judge, estSpec: J.est, judgeReason: J.reason,
-        dotPts: t ? t.dots.map((d) => [Math.round(d.x * k), Math.round(d.y * k)]) : []  // 亮點座標（原圖），供之後 AI 學習
+        edge: t ? !!t.edge : false, roiSize: settings.roiSize,
+        dotPts: t && cnt <= CFG.guide.maxDots ? t.dots.map((d) => [Math.round(d.x * k * cs), Math.round(d.y * k * cs)]) : []  // 亮點座標（對應儲存的中心框圖），供之後 AI 學習
       }
     };
   }
-  if (settings.saveFull) {
+  if (settings.saveFull && mode !== 'fuzz') { // 毛絲照片本身已是大範圍，不另存整個畫面圖
     const sc = Math.min(1, C.viewMax / Math.max(src.width, src.height));
     const vc = document.createElement('canvas'); vc.width = Math.round(src.width * sc); vc.height = Math.round(src.height * sc);
     vc.getContext('2d').drawImage(src, 0, 0, vc.width, vc.height);
@@ -1186,16 +1218,21 @@ function makeRecord(cap, cond, labels, note) {
     tiltRoll: cond.tilt.roll, tiltPitch: cond.tilt.pitch,
     ...(cap.ana ? cap.ana.feat : {}), engine: cap.ana ? cap.ana.engine : '',
     ruleVersion: CFG.version, appVersion: APP_VERSION, auto: !!cap.auto, quick: !!labels._quick,
+    burstId: cap.burstId || '', burstIdx: cap.burstIdx || 0,
     uploaded: 0, uploadedAt: null, serverName: null, exported: 0, exportedAt: null
   };
 }
 /* 判定結果文字 */
 function judgeText(r) {
   if (r.mode !== 'count') return '毛絲照片';
-  if (r.judge === '符合') return `✅ 符合 ${r.expected}芯`;
-  if (r.judge === '不符') return `⚠️ 不符：像 ${r.estSpec}芯（應為 ${r.expected}芯）`;
+  const trial = (r.judgeReason || '').includes('試用') ? '（試用）' : '';
+  const edge = (r.judgeReason || '').includes('框邊') ? '・目標碰到框邊，可能少算' : '';
+  if (r.judge === '符合') return `✅ 符合 ${r.expected}芯${trial}${edge}`;
+  if (r.judge === '不符') return `⚠️ 不符：像 ${r.estSpec}芯（應為 ${r.expected}芯）${trial}${edge}`;
+  if (r.judgeReason === '介於規格之間') return '❓ 點數介於兩規格之間，無法判定，可換角度重拍';
   if (r.judgeReason === '亮點不清楚') return '❓ 亮點不清楚，建議重拍';
-  if (r.judgeReason === '校正中') return `⏳ 校正中${r.estSpec ? `（參考約 ${r.estSpec}芯）` : ''}`;
+  if (r.judgeReason === '反光擋到目標') return '🔆 反光擋到目標，手機稍微側一點再拍';
+  if (r.judgeReason === '校正中' || r.judgeReason === '此規格校正中') return `⏳ 校正中${r.estSpec ? `（參考約 ${r.estSpec}芯）` : ''}`;
   return `❓ ${r.judgeReason || '未判定'}`;
 }
 function openLabelSheet(cap) {
@@ -1279,6 +1316,9 @@ function renderCond() {
   $('btnSpindle').textContent = (settings.spindle ? `錘位 ${settings.spindle}` : '未指定') + ' ▾';
   $('btnAuto').classList.toggle('on', settings.autoCapture);
   $('btnZoom').textContent = `🔍 ${settings.zoom || 1}x`;
+  $('btnDots').classList.toggle('on', !!settings.showDots);
+  $('btnBox').textContent = `⬜ ${{ S: '小', M: '中', L: '大' }[settings.roiSize] || '中'}框`;
+  $('btnBox').classList.toggle('hidden', settings.mode !== 'count'); $('btnDots').classList.toggle('hidden', settings.mode !== 'count');
   $('btnLens').textContent = `🔭 ${lensName(Cam.label)}`;
   $('btnShoot').textContent = settings.quick ? (settings.mode === 'count' ? '⚡ 快拍（根數）' : '⚡ 快拍（毛絲）') : (settings.mode === 'count' ? '📸 拍照（根數）' : '📸 拍照（毛絲）');
   drawOverlay();
@@ -1478,7 +1518,7 @@ async function testConn() {
 function folderFor(r) { return r.mode === 'fuzz' ? '毛絲' : (r.judge === '符合' ? '符合' : r.judge === '不符' ? '不符' : (r.judge ? '未判定' : (r.status === 'OK' ? '正常' : '脫落'))); }
 function fileNameFor(r, seq) {
   const sp = r.spindle ? `_錘${pad(r.spindle)}` : '';
-  if (r.mode === 'fuzz') return `${r.localTime}_毛絲_${r.fuzz}${sp}_${pad(seq, 4)}.jpg`;
+  if (r.mode === 'fuzz') return `${r.localTime}_毛絲_${r.fuzz}${sp}${r.burstIdx ? '_連拍' + r.burstIdx : ''}_${pad(seq, 4)}.jpg`;
   const n = r.dotCount ?? r.dotSharp; const pts = n != null ? `_${n}點` : '';
   return `${r.localTime}_${r.expected || r.core}芯_${r.section}_${folderFor(r)}${pts}${sp}_${pad(seq, 4)}.jpg`;
 }
@@ -1493,7 +1533,7 @@ const CSV_COLS = [
   ['目標寬比', 'tWidth'], ['目標高比', 'tHeight'], ['目標中心X', 'tCx'], ['目標中心Y', 'tCy'],
   ['左右歪斜', 'tiltRoll'], ['前後仰俯', 'tiltPitch'], ['清晰度', 'sharp'], ['平均亮度', 'meanBright'],
   ['裁切寬', 'imgW'], ['裁切高', 'imgH'], ['畫面寬', 'srcW'], ['畫面高', 'srcH'], ['自動拍', (r) => (r.auto ? 'Y' : '')],
-  ['畫面圖', (r) => (r.hasFull ? 'Y' : '')], ['已上傳', (r) => (r.uploaded ? 'Y' : '')], ['先前已匯出', (r) => (r._wasExported ? 'Y' : '')], ['基準版本', 'ruleVersion'], ['App版本', 'appVersion']
+  ['連拍組', 'burstId'], ['連拍序', 'burstIdx'], ['畫面圖', (r) => (r.hasFull ? 'Y' : '')], ['已上傳', (r) => (r.uploaded ? 'Y' : '')], ['先前已匯出', (r) => (r._wasExported ? 'Y' : '')], ['基準版本', 'ruleVersion'], ['App版本', 'appVersion']
 ];
 function csvEscape(v) { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 let zipBlob = null, zipName = '';
@@ -1576,7 +1616,19 @@ async function doCapture(auto = false) {
   if (capturing) return;
   if (settings.mode === 'count' && !settings.core) { toast('請先在上方選「應有規格」', true, 3000); $('coreSheet').classList.remove('hidden'); return; }
   capturing = true; const btn = $('btnShoot'); btn.disabled = true; btn.textContent = auto ? '🤖 自動拍照中…' : '📸 拍照中…';
-  try { const cap = await captureLive(); cap.auto = auto; await handleCapture(cap); }
+  try {
+    if (settings.mode === 'fuzz') { // 毛絲：按一下自動連拍數張（間隔拍不同段落的絲），全部直接存
+      const B = CFG.fuzzBurst || { frames: 3, gapMs: 350 }, bid = uuid().slice(0, 8);
+      for (let i = 0; i < B.frames; i++) {
+        btn.textContent = `📸 毛絲連拍 ${i + 1}/${B.frames}…`;
+        const cap = await captureLive(); cap.time = Date.now(); cap.burstId = bid; cap.burstIdx = i + 1;
+        await quickSave(cap);
+        if (i < B.frames - 1) await new Promise((r) => setTimeout(r, B.gapMs));
+      }
+      $('quickText').textContent = `已存 ${B.frames} 張（毛絲連拍）`;
+      if (navigator.vibrate) navigator.vibrate(50);
+    } else { const cap = await captureLive(); cap.auto = auto; await handleCapture(cap); }
+  }
   catch (e) { toast('拍照失敗：' + e.message, true); }
   finally { capturing = false; btn.disabled = false; renderCond(); resumeVideo(); }
 }
@@ -1597,6 +1649,8 @@ function bind() {
   $('btnTorch').onclick = () => Cam.toggleTorch();
   $('btnZoom').onclick = async () => { const zs = [1, 2, 3]; settings.zoom = zs[(zs.indexOf(settings.zoom || 1) + 1) % zs.length]; saveSettings(); await Cam.applyZoom(); renderCond(); };
   $('btnLens').onclick = () => nextLens();
+  $('btnDots').onclick = () => { settings.showDots = !settings.showDots; saveSettings(); renderCond(); toast(settings.showDots ? '👁 顯示框內亮點' : '隱藏亮點（只看指示燈與點數）', false, 1500); };
+  $('btnBox').onclick = () => { const o = ['S', 'M', 'L']; settings.roiSize = o[(o.indexOf(settings.roiSize) + 1) % 3]; saveSettings(); okHist = []; renderCond(); toast(`中心框：${{ S: '小', M: '中', L: '大' }[settings.roiSize]}`, false, 1200); };
   $('btnAuto').onclick = () => { settings.autoCapture = !settings.autoCapture; saveSettings(); renderCond();
     toast(settings.autoCapture ? '🤖 自動拍照：開（鎖定目標穩定 0.7 秒自動拍）' : '自動拍照：關'); };
   $('btnSysCam').onclick = () => {
@@ -1618,8 +1672,11 @@ function bind() {
     toast(f ? '🎯 已對焦到點選位置' : (isIOS ? 'iPhone 網頁無法點擊對焦；要對焦請用「📷 系統」' : '此手機不支援點擊對焦'), false, 1800);
   });
   $('btnQuickDel').onclick = async () => {
-    if (!lastQuick) return; await DB.remove([lastQuick.id]); lastQuick = null;
-    $('quickBar').classList.add('hidden'); toast('已刪除上一張'); refreshAll(); resumeVideo();
+    if (!lastQuick) return;
+    const ids = lastQuick.burstId ? recordsCache.filter((r) => r.burstId === lastQuick.burstId).map((r) => r.id) : [lastQuick.id];
+    if (!ids.includes(lastQuick.id)) ids.push(lastQuick.id);
+    await DB.remove(ids); lastQuick = null;
+    $('quickBar').classList.add('hidden'); toast(ids.length > 1 ? `已刪除這組連拍 ${ids.length} 張` : '已刪除上一張'); refreshAll(); resumeVideo();
   };
 
   document.querySelectorAll('.mode-btn').forEach((b) => b.onclick = () => { settings.mode = b.dataset.mode; saveSettings(); live = null; renderCond(); });
