@@ -214,6 +214,10 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
 #camTools { flex-wrap: wrap; gap: 4px; }
 #camTools .tool-btn { flex: 1 1 15%; font-size: 12px; padding: 8px 1px; }
 
+/* ===== v1.5 ===== */
+#quickImg { border-radius: 6px; border: 1px solid var(--line); flex: 0 0 auto; }
+#quickBar { align-items: center; }
+
 </style>
   <title>巡檢相機</title>
 </head>
@@ -272,6 +276,7 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
     <div id="liveInfo"></div>
     <div id="camMsg" class="hidden"></div>
     <div id="quickBar" class="hidden">
+      <canvas id="quickImg" class="hidden"></canvas>
       <span id="quickText"></span>
       <button id="btnQuickDel">🗑 刪除</button>
     </div>
@@ -427,6 +432,7 @@ pre { background: #000; padding: 8px; border-radius: 8px; font-size: 11px; overf
         </select>
       </label>
       <label class="chk"><input id="setQuick" type="checkbox"> ⚡ 快拍模式（按一下直接存檔，答案用上方預設；關閉則每張跳出標註畫面）</label>
+      <label class="chk"><input id="setLive" type="checkbox"> 即時偵測（拍照前就顯示框內亮點與紅綠框；較耗電，預設關閉）</label>
       <label class="chk"><input id="setAuto" type="checkbox"> 🤖 自動拍照（畫面全部變綠持續 0.6 秒自動拍）</label>
       <label class="chk"><input id="setFull" type="checkbox"> 同時保存整個畫面圖（測試期建議開啟，供分析與學習用）</label>
       <div class="set-row">
@@ -491,7 +497,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
   <script>
 /* =====================================================================
  * 巡檢相機 PWA — 主程式
- * 版本：v1.4.2
+ * 版本：v1.5.0
  *   - 中心十字對準 → 只數中心那一群亮點（不需手動選取）
  *   - 偵測引擎 v3：縱向帶通＋群內大小過濾＋排除桿子刻度；有網格用頻域（FFT）去網格
  *   - 先選「應有規格」→ 系統依點數範圍自動判定 符合／不符（範圍由中心校正後同步）
@@ -500,11 +506,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
  * ===================================================================== */
 'use strict';
 
-const APP_VERSION = 'v1.4.2';
+const APP_VERSION = 'v1.5.0';
 
 /* ---------- 預設比對基準（可由內網 /api/config 覆蓋） ---------- */
 const DEFAULT_CONFIG = {
-  version: 'default-v1.4.2',
+  version: 'default-v1.5',
   specs: [12, 24, 36, 48, 72, 96, 144],
   capture: {
     burst: 3,
@@ -560,11 +566,12 @@ const LIGHT_TXT = { torch: '補光燈', flashlight: '手電筒', ambient: '環�
 const LS_SETTINGS = 'fi_settings', LS_CONFIG = 'fi_config';
 const SETTINGS_DEFAULT = {
   server: '', machine: '', operator: '', cameraId: '', res: '2160',
-  autoCapture: false, saveFull: true, quick: true, zoom: 2, roiSize: 'M', showDots: true,
+  autoCapture: false, saveFull: true, quick: true, zoom: 2, roiSize: 'M', showDots: true, liveDetect: false,
   mode: 'count', scene: 'open', spindle: '', light: 'torch', core: '', section: '圓形'
 };
 function loadSettings() {
   let s; try { s = Object.assign({}, SETTINGS_DEFAULT, JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}')); } catch { s = { ...SETTINGS_DEFAULT }; }
+  if (!s._v15) { s.liveDetect = false; s.zoom = 2; s._v15 = 1; } // v1.5：預設不即時偵測（省電）、2 倍
   if (!s._v13) { s.light = 'torch'; s.quick = true; s._v13 = 1; } // v1.3 升級：iPhone 補光燈可用，預設改回補光燈
   return s;
 }
@@ -1022,6 +1029,11 @@ function liveTick() {
   if (capturing || !$('labelSheet').classList.contains('hidden') || !$('recSheet').classList.contains('hidden') || document.hidden) return;
   const v = $('video'); if (!v.videoWidth) return;
   if (settings.mode !== 'count') { live = null; drawOverlay(); $('guideMsg').textContent = '🔍 毛絲模式：對準絲線後拍照（自動連拍 3 張）'; $('guideMsg').className = ''; $('liveInfo').textContent = ''; return; }
+  if (!settings.liveDetect) { // 省電模式：不偵測，只顯示框
+    live = null; drawOverlay();
+    $('guideMsg').textContent = '把亮點群放進框內（約佔框寬 7 成）後拍照'; $('guideMsg').className = '';
+    $('liveInfo').textContent = ''; return;
+  }
   const M = viewMap(), [fw, fh] = roiFrac();
   // 中心框（影片座標）→ 只把框內畫到分析畫布；比例與整個畫面 liveW 寬時相同
   const bx = M.sx + M.sw * (1 - fw) / 2, by = M.sy + M.sh * (1 - fh) / 2, bw = M.sw * fw, bh = M.sh * fh;
@@ -1057,7 +1069,7 @@ function drawOverlay() {
     return;
   }
   const [fw, fh] = roiFrac(), bw = W * fw, bh = H * fh, bx = (W - bw) / 2, by = (H - bh) / 2;
-  const col = !live ? '#ff1744' : live.glare ? '#ff1744' : live.stableOk ? (live.res.target && live.res.target.edge ? '#ffb300' : '#00e676') : '#ff1744';
+  const col = !settings.liveDetect ? '#ffb300' : !live ? '#ff1744' : live.glare ? '#ff1744' : live.stableOk ? (live.res.target && live.res.target.edge ? '#ffb300' : '#00e676') : '#ff1744';
   // 框外調暗，讓視線集中在框內
   g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.rect(0, 0, W, H); g.rect(bx + bw, by, -bw, bh); g.fill('evenodd');
   g.strokeStyle = col; g.lineWidth = 3; g.strokeRect(bx, by, bw, bh);
@@ -1282,6 +1294,19 @@ async function saveCurrent() {
 
 /* ---------- 快拍：直接存檔，顯示可改 NG／刪除 ---------- */
 let lastQuick = null, quickTimer = null;
+/* 拍完在下方顯示中心框縮圖，並標出系統數到的點（讓人一眼確認數的是哪一群） */
+async function showQuickThumb(cap) {
+  try {
+    const bmp = await createImageBitmap(cap.blob);
+    const c = $('quickImg'), W = 150, H = Math.round(150 * bmp.height / bmp.width);
+    c.width = W * 2; c.height = H * 2; c.style.width = W + 'px'; c.style.height = H + 'px';
+    const g = c.getContext('2d'); g.drawImage(bmp, 0, 0, c.width, c.height);
+    const k = c.width / bmp.width, pts = (cap.ana && cap.ana.feat.dotPts) || [];
+    g.strokeStyle = '#00e676'; g.lineWidth = 2;
+    for (const [x, y] of pts) { g.beginPath(); g.arc(x * k, y * k, 4, 0, Math.PI * 2); g.stroke(); }
+    c.classList.remove('hidden');
+  } catch { $('quickImg').classList.add('hidden'); }
+}
 async function quickSave(cap) {
   const cond = condSnapshot();
   const labels = cond.mode === 'count'
@@ -1293,10 +1318,12 @@ async function quickSave(cap) {
   const t = cond.mode === 'count'
     ? `已存｜${rec.dotCount ?? 0} 點｜${judgeText(rec)}`
     : '已存｜毛絲照片';
+  if (cond.mode !== 'count') $('quickImg').classList.add('hidden');
   $('quickText').textContent = t;
+  if (cond.mode === 'count') showQuickThumb(cap);
   $('quickBar').className = rec.judge === '不符' ? 'bad' : (rec.judge === '符合' ? 'good' : '');
   if (navigator.vibrate && rec.judge === '不符') navigator.vibrate([80, 60, 80]);
-  clearTimeout(quickTimer); quickTimer = setTimeout(() => $('quickBar').classList.add('hidden'), 6000);
+  clearTimeout(quickTimer); quickTimer = setTimeout(() => $('quickBar').classList.add('hidden'), 8000);
   refreshAll();
 }
 
@@ -1316,9 +1343,9 @@ function renderCond() {
   $('btnSpindle').textContent = (settings.spindle ? `錘位 ${settings.spindle}` : '未指定') + ' ▾';
   $('btnAuto').classList.toggle('on', settings.autoCapture);
   $('btnZoom').textContent = `🔍 ${settings.zoom || 1}x`;
-  $('btnDots').classList.toggle('on', !!settings.showDots);
+  $('btnDots').classList.toggle('on', !!settings.showDots); $('btnDots').classList.toggle('hidden', !settings.liveDetect);
   $('btnBox').textContent = `⬜ ${{ S: '小', M: '中', L: '大' }[settings.roiSize] || '中'}框`;
-  $('btnBox').classList.toggle('hidden', settings.mode !== 'count'); $('btnDots').classList.toggle('hidden', settings.mode !== 'count');
+  $('btnBox').classList.toggle('hidden', settings.mode !== 'count'); if (settings.mode !== 'count') $('btnDots').classList.add('hidden');
   $('btnLens').textContent = `🔭 ${lensName(Cam.label)}`;
   $('btnShoot').textContent = settings.quick ? (settings.mode === 'count' ? '⚡ 快拍（根數）' : '⚡ 快拍（毛絲）') : (settings.mode === 'count' ? '📸 拍照（根數）' : '📸 拍照（毛絲）');
   drawOverlay();
@@ -1580,7 +1607,7 @@ async function shareZip() {
  * ===================================================================== */
 async function openSettings() {
   $('setServer').value = settings.server; $('setMachine').value = settings.machine; $('setOperator').value = settings.operator;
-  $('setRes').value = settings.res; $('setAuto').checked = settings.autoCapture; $('setFull').checked = settings.saveFull; $('setQuick').checked = settings.quick;
+  $('setRes').value = settings.res; $('setLive').checked = !!settings.liveDetect; $('setAuto').checked = settings.autoCapture; $('setFull').checked = settings.saveFull; $('setQuick').checked = settings.quick;
   $('connResult').textContent = ''; $('motionResult').textContent = Tilt.enabled ? '✅ 已啟用' : '';
   await fillCameraList();
   $('cfgView').textContent = JSON.stringify(CFG, null, 2);
@@ -1599,7 +1626,7 @@ async function openSettings() {
 async function saveSettingsUI() {
   const camChanged = settings.cameraId !== $('setCamera').value || settings.res !== $('setRes').value;
   Object.assign(settings, { server: $('setServer').value.trim(), machine: $('setMachine').value.trim(), operator: $('setOperator').value.trim(),
-    cameraId: $('setCamera').value, res: $('setRes').value, autoCapture: $('setAuto').checked, saveFull: $('setFull').checked, quick: $('setQuick').checked });
+    cameraId: $('setCamera').value, res: $('setRes').value, autoCapture: $('setAuto').checked, liveDetect: $('setLive').checked, saveFull: $('setFull').checked, quick: $('setQuick').checked });
   saveSettings(); $('settingsSheet').classList.add('hidden'); renderCond(); toast('設定已儲存');
   if (camChanged) await Cam.start(); else resumeVideo();
 }
@@ -1651,7 +1678,7 @@ function bind() {
   $('btnLens').onclick = () => nextLens();
   $('btnDots').onclick = () => { settings.showDots = !settings.showDots; saveSettings(); renderCond(); toast(settings.showDots ? '👁 顯示框內亮點' : '隱藏亮點（只看指示燈與點數）', false, 1500); };
   $('btnBox').onclick = () => { const o = ['S', 'M', 'L']; settings.roiSize = o[(o.indexOf(settings.roiSize) + 1) % 3]; saveSettings(); okHist = []; renderCond(); toast(`中心框：${{ S: '小', M: '中', L: '大' }[settings.roiSize]}`, false, 1200); };
-  $('btnAuto').onclick = () => { settings.autoCapture = !settings.autoCapture; saveSettings(); renderCond();
+  $('btnAuto').onclick = () => { if (!settings.liveDetect && !settings.autoCapture) { toast('自動拍照需要先在 ⚙️ 設定開啟「即時偵測」', true, 3000); return; } settings.autoCapture = !settings.autoCapture; saveSettings(); renderCond();
     toast(settings.autoCapture ? '🤖 自動拍照：開（鎖定目標穩定 0.7 秒自動拍）' : '自動拍照：關'); };
   $('btnSysCam').onclick = () => {
     if (settings.quick && settings.mode === 'count' && !settings.core) { toast('請先選「應有規格」', true); $('coreSheet').classList.remove('hidden'); return; }
@@ -1770,7 +1797,7 @@ async function main() {
   refreshAll();
   await Cam.start();
   renderCond(); keepAwake(); watchFrames();
-  setInterval(liveTick, 300);
+  setInterval(liveTick, 500);
   setInterval(watchdog, 700);
 }
 main();

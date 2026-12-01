@@ -1,6 +1,6 @@
 /* 巡檢相機 Service Worker — Cache-First，所有檔案離線可用
  * 每次改版請把 VERSION 加一號，手機連上外網時會提示更新 */
-const VERSION = 'v1.4.2';
+const VERSION = 'v1.5.0';
 const CACHE = 'fiber-inspect-' + VERSION;
 const ASSETS = ['./', './index.html', './manifest.json', './icon.png'];
 
